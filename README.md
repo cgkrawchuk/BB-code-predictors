@@ -55,7 +55,7 @@ python scripts/trainDpbr.py datasets/broadRanking --output models/dpbr
 
 ## tutorials
 
-Run the examples below to see what the main functions are
+Some example scripts that demonstrate the main functions 
 
 ```bash
 python tutorials/01BuildCode.py
