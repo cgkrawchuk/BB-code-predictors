@@ -1,0 +1,17 @@
+{
+  "shapes": [[5, 3]],
+  "candidatesPerShape": 4,
+  "supportWeight": 3,
+  "allowedK": [2, 4, 6, 8],
+  "seed": 20260814,
+  "includeLer": true,
+  "decoder": {
+    "physicalErrorRate": 0.07,
+    "maxIterations": 20,
+    "lsdOrder": 0,
+    "trialsPerPolicy": 8,
+    "policyCount": 1,
+    "seed": 20260814,
+    "independentPolicyStreams": true
+  }
+}

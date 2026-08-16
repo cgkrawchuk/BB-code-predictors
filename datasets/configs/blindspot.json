@@ -1,0 +1,102 @@
+{
+  "codes": [
+    {
+      "a": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "b": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "name": "pair31",
+      "shape": [
+        9,
+        4
+      ]
+    },
+    {
+      "a": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "b": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          8,
+          2
+        ]
+      ],
+      "name": "pair37",
+      "shape": [
+        9,
+        4
+      ]
+    }
+  ],
+  "decoder": {
+    "lsdOrder": 0,
+    "maxIterations": 50,
+    "physicalErrorRate": 0.07,
+    "schedule": "serial"
+  },
+  "description": "Pair 31/37: same [[72,4,8]] parameters and minimum-Pauli multiplicity, different production BP-LSD performance.",
+  "name": "flagshipBlindspot",
+  "role": [
+    "staticBlindspot",
+    "trustAnchor"
+  ],
+  "schemaVersion": 1,
+  "verified": {
+    "aggregate50Iterations": {
+      "leftLer": 0.0939,
+      "rightLer": 0.0845
+    },
+    "distance": 8,
+    "fullMinimumPauliCount": 99,
+    "k": 4,
+    "n": 72,
+    "weight3At50Iterations": {
+      "leftFailures": 64,
+      "rightFailures": 10,
+      "trials": 20000
+    }
+  }
+}

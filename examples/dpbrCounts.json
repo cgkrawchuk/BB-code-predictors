@@ -1,0 +1,16 @@
+{
+  "counts": [
+    {
+      "budget": 64,
+      "fallback": 10,
+      "failureAfterFallback": 4,
+      "failureBpConverged": 1
+    },
+    {
+      "budget": 64,
+      "fallback": 8,
+      "failureAfterFallback": 3,
+      "failureBpConverged": 0
+    }
+  ]
+}

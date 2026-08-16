@@ -1,0 +1,176 @@
+{
+  "codes": [
+    {
+      "a": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "b": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "canonicalPair": [
+        [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            2
+          ]
+        ]
+      ],
+      "codeId": "b32d24c2c39ed85e36bc",
+      "k": 4,
+      "n": 72,
+      "name": "pair31",
+      "shape": [
+        9,
+        4
+      ]
+    },
+    {
+      "a": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "b": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          8,
+          2
+        ]
+      ],
+      "canonicalPair": [
+        [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            8,
+            2
+          ]
+        ]
+      ],
+      "codeId": "fefbb20e226d099fb039",
+      "k": 4,
+      "n": 72,
+      "name": "pair37",
+      "shape": [
+        9,
+        4
+      ]
+    }
+  ],
+  "config": "datasets/configs/flagshipBlindspot.json",
+  "crossDiffers": true,
+  "decoder": {
+    "lsdOrder": 0,
+    "maxIterations": 50,
+    "physicalErrorRate": 0.07,
+    "schedule": "serial"
+  },
+  "description": "Pair 31/37: same [[72,4,8]] parameters and minimum-Pauli multiplicity, different production BP-LSD performance.",
+  "features": "features.npz",
+  "name": "flagshipBlindspot",
+  "powerMatches": true,
+  "provenance": {
+    "configSha256": "1ecef2f1e128b14d54af40f972fef794c66b168c57a51514a44ff315ad904a1f",
+    "generatedBy": "scripts/buildBenchmarkDatasets.py"
+  },
+  "role": [
+    "staticBlindspot",
+    "trustAnchor"
+  ],
+  "schemaVersion": 1,
+  "verified": {
+    "aggregate50Iterations": {
+      "leftLer": 0.0939,
+      "rightLer": 0.0845
+    },
+    "distance": 8,
+    "fullMinimumPauliCount": 99,
+    "k": 4,
+    "n": 72,
+    "weight3At50Iterations": {
+      "leftFailures": 64,
+      "rightFailures": 10,
+      "trials": 20000
+    }
+  }
+}
