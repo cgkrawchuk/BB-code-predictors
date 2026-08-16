@@ -1,4 +1,4 @@
-# BB qLDPC discovery
+# BB code predictors
 
 Current repository is for constructing bivariate-bicycle codes, calculating exact and Fourier features, generating BP-LSD logical-error labels, and ranking candidate codes.
 
