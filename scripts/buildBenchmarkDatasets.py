@@ -5,9 +5,13 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from bbqldpc.bicycle import buildBbCode
+from bbqldpc.datasets.final import FINAL_TASKS, buildFinalDatasets
 from bbqldpc.features import buildFeatureBundles
 from bbqldpc.fourier import invariantCrossVector, invariantPowerMultiset, vectorDigest
 from bbqldpc.types import BbCodeSpec
@@ -138,25 +142,38 @@ def buildBlindspot(configPath: Path, config: dict, outputDirectory: Path) -> Non
     (outputDirectory / "dataset.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
+def buildLegacyDataset(configDirectory: Path, outputRoot: Path, name: str) -> Path:
+    configPath = configDirectory / f"{name}.json"
+    config = json.loads(configPath.read_text())
+    if name == "broadRanking":
+        buildBroad(configPath, config, outputRoot / name)
+    elif name == "strictCollisions":
+        buildCollisions(configPath, config, outputRoot / name)
+    else:
+        buildBlindspot(configPath, config, outputRoot / name)
+    return outputRoot / name / "dataset.json"
+
+
 def main() -> None:
+    repository = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
-    parser.add_argument("--configDirectory", default=str(Path(__file__).resolve().parents[1] / "datasets" / "configs"))
-    parser.add_argument("--outputRoot", default=str(Path(__file__).resolve().parents[1] / "datasets"))
-    parser.add_argument("--name", choices=["broadRanking", "strictCollisions", "blindspot", "all"], default="all")
+    parser.add_argument("--configDirectory", type=Path, default=repository / "datasets" / "configs")
+    parser.add_argument("--sourceRoot", type=Path, default=repository / "datasets")
+    parser.add_argument("--outputRoot", type=Path, default=repository / "datasets")
+    parser.add_argument(
+        "--name",
+        choices=["task1", "task2", "task3", "all", "broadRanking", "strictCollisions", "blindspot", "legacyAll"],
+        default="all",
+    )
     arguments = parser.parse_args()
-    configDirectory = Path(arguments.configDirectory)
-    outputRoot = Path(arguments.outputRoot)
-    names = ["broadRanking", "strictCollisions", "blindspot"] if arguments.name == "all" else [arguments.name]
+    if arguments.name in (*FINAL_TASKS, "all"):
+        tasks = FINAL_TASKS if arguments.name == "all" else (arguments.name,)
+        for path in buildFinalDatasets(arguments.sourceRoot, arguments.outputRoot, tasks):
+            print(path)
+        return
+    names = ("broadRanking", "strictCollisions", "blindspot") if arguments.name == "legacyAll" else (arguments.name,)
     for name in names:
-        configPath = configDirectory / f"{name}.json"
-        config = json.loads(configPath.read_text())
-        if name == "broadRanking":
-            buildBroad(configPath, config, outputRoot / name)
-        elif name == "strictCollisions":
-            buildCollisions(configPath, config, outputRoot / name)
-        else:
-            buildBlindspot(configPath, config, outputRoot / name)
-        print(outputRoot / name / "dataset.json")
+        print(buildLegacyDataset(arguments.configDirectory, arguments.outputRoot, name))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,7 @@
+role,model,meanSpearman,bestHits,meanRegret,decoderSamples
+simple baseline,kd/n^2,n/a,n/a,n/a,0
+good baseline,Simple exact XGBoost,0.574,4/28,0.010767,0
+paper comparator,Three-view chain-complex GP adaptation,0.110,7/28,0.018571,0
+decoder assisted,DPBR-64,0.701,6/28,0.006098,64
+best original,PW2-XGBoost,0.723,4/28,0.006446,0
+original alternative,Raw maximum-fractional pseudoweight,0.705,4/28,0.006446,0

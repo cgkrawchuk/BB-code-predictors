@@ -14,6 +14,8 @@ def saveDataset(outputDirectory: Path, codes: list[BuiltBbCode], featureBundles:
         tokenOffsets.append(tokenOffsets[-1] + len(bundle.crossTokens))
     featurePath = outputDirectory / "features.npz"
     featureValues: dict[str, Any] = {"exact": np.stack([bundle.exactFeatures for bundle in featureBundles]), "crossSummary": np.stack([bundle.crossSummaryFeatures for bundle in featureBundles]), "crossTokens": np.concatenate([bundle.crossTokens for bundle in featureBundles]), "tokenOffsets": np.asarray(tokenOffsets, dtype=np.int32)}
+    if all(bundle.dpbrFeatures is not None for bundle in featureBundles):
+        featureValues["dpbr"] = np.stack([bundle.dpbrFeatures for bundle in featureBundles])
     if all(result is not None and result.arrays is not None for result in lerResults):
         featureValues["outcomes"] = np.stack([result.arrays["failure"] for result in lerResults if result is not None])
     np.savez_compressed(featurePath, **featureValues)
@@ -27,4 +29,4 @@ def loadFeatureBundles(featurePath: Path, metadata: list[dict[str, Any]] | None 
     values = np.load(featurePath)
     offsets = values["tokenOffsets"]
     metadata = metadata or [{} for _ in range(len(offsets) - 1)]
-    return [FeatureBundle(values["exact"][index], values["crossSummary"][index], values["crossTokens"][offsets[index]:offsets[index + 1]], metadata[index]) for index in range(len(offsets) - 1)]
+    return [FeatureBundle(values["exact"][index], values["crossSummary"][index], values["crossTokens"][offsets[index]:offsets[index + 1]], metadata[index], values["dpbr"][index] if "dpbr" in values.files else None) for index in range(len(offsets) - 1)]

@@ -86,3 +86,41 @@ def pairedGapPosterior(leftFailure: np.ndarray, rightFailure: np.ndarray, practi
         "probabilityMeaningfulEffect": float(np.mean(np.abs(gaps) >= practicalMargin)),
         "probabilityRightWorse": float(np.mean(gaps > 0.0)),
     }
+
+
+def meanWithinGroupSpearman(target: np.ndarray, prediction: np.ndarray, groups: np.ndarray) -> float:
+    values = []
+    targetValues = np.asarray(target, dtype=float)
+    predictionValues = np.asarray(prediction, dtype=float)
+    groupValues = np.asarray(groups)
+    for group in dict.fromkeys(groupValues.tolist()):
+        indices = np.flatnonzero(groupValues == group)
+        score = safeSpearman(targetValues[indices], predictionValues[indices])
+        if score is not None:
+            values.append(score)
+    return float(np.mean(values)) if values else float("nan")
+
+
+def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarray) -> dict[str, float | int]:
+    targetValues = np.asarray(target, dtype=float)
+    scoreValues = np.asarray(score, dtype=float)
+    groupValues = np.asarray(groups)
+    hits = 0
+    topThree = 0
+    regrets: list[float] = []
+    for group in dict.fromkeys(groupValues.tolist()):
+        indices = np.flatnonzero(groupValues == group)
+        order = indices[np.argsort(scoreValues[indices], kind="stable")]
+        best = float(targetValues[indices].min())
+        bestIndices = set(indices[np.flatnonzero(targetValues[indices] == best)].tolist())
+        hits += int(int(order[0]) in bestIndices)
+        topThree += int(any(int(index) in bestIndices for index in order[:3]))
+        regrets.append(float(targetValues[order[0]] - best))
+    return {
+        "groups": len(regrets),
+        "bestHits": hits,
+        "topThreeHits": topThree,
+        "meanRegret": float(np.mean(regrets)) if regrets else float("nan"),
+        "maximumRegret": float(np.max(regrets)) if regrets else float("nan"),
+        "regretAbove0.01": int(np.sum(np.asarray(regrets) > 0.01)),
+    }

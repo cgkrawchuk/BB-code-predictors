@@ -63,9 +63,13 @@ class FeatureBundle:
     crossSummaryFeatures: np.ndarray
     crossTokens: np.ndarray
     metadata: dict[str, Any] = field(default_factory=dict)
+    dpbrFeatures: np.ndarray | None = None
 
     def fixedBlocks(self) -> dict[str, np.ndarray]:
-        return {"exact": self.exactFeatures, "crossSummary": self.crossSummaryFeatures}
+        blocks = {"exact": self.exactFeatures, "crossSummary": self.crossSummaryFeatures}
+        if self.dpbrFeatures is not None:
+            blocks["dpbr"] = self.dpbrFeatures
+        return blocks
 
 
 @dataclass(frozen=True)

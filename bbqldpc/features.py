@@ -7,6 +7,8 @@ from bbqldpc.fourier import extractCrossTokens, invariantPowerMultiset
 from bbqldpc.groups import invariantFactors
 from bbqldpc.tanner import countShortCycles, fastTannerSpectrum
 from bbqldpc.types import BuiltBbCode, FeatureBundle
+from bbqldpc.expansion import extractExpansion18Features
+from bbqldpc.pseudoweight import extractPw2Features
 
 
 def distributionStats(values: np.ndarray) -> np.ndarray:
@@ -119,6 +121,8 @@ featureRegistry.register("dpbr", extractDpbrFeatures)
 featureRegistry.register("exact", extractExactFeatures)
 featureRegistry.register("crossSummary", extractCrossSummaryFeatures)
 featureRegistry.register("crossTokens", lambda code: extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport))
+featureRegistry.register("pw2", extractPw2Features)
+featureRegistry.register("expansion18", extractExpansion18Features)
 
 
 def buildFeatureBundles(codes: Iterable[BuiltBbCode]) -> list[FeatureBundle]:

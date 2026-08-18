@@ -1,38 +1,76 @@
-# benchmark datasets
+# Final evaluation datasets
 
-The bundled datasets have separate roles. They should not be merged into one random-split benchmark.
+The final benchmarks are separated by task (so dont merge into a random code-level split)
 
-## broadRanking
+Each record has identifiers, construction data, groups or splits, targets and arrays consumed by the selected models.
 
-- **role:** full LER ranking
-- **size:** 192 graph-distinct codes in 16 prediction-frozen group strata
-- **labels:** 1,152 production BP-LSD trials per code at `p=0.07`
-- **used for:** exact-prior, direct low-precision LER, rank-blend and DPBR comparisons
-- **files:** `dataset.json`, `features.npz`, `outcomes.npz`, `priors.npz`, `evaluation.json`
+## task1
 
-The stored `dpbr` block is the validated 61-dimensional exact feature definition used by the frozen DPBR models. It is deliberately named separately from the package's newer general `exact` block.
+Structural discrimination of near-identical BB codes.
 
-## strictCollisions
+```text
+335 graph-distinct pairs
+265 exact graph-equivalent controls
+14 strict pairs with paired decoder outcomes
+```
 
-- **role:** static blindspots, cross-spectrum discrimination and difficult-pair evaluation
-- **size:** 14 prediction-frozen strict collision pairs
-- **matching controls:** distance, full minimum-logical multiplicity, selected cycle counts, individual power spectra, Tanner spectrum and 1-WL
-- **used for:** checking that individual powers tie, the cross-spectrum separates, and low-sample paired BP-LSD detects real effects and directions
+Files:
 
-This dataset contains both resolved effects and practical-null controls. Cross-spectrum separation is a structural result; it is not treated as a reliable LER-direction predictor.
+```text
+dataset.json       Code recipes, graph identities, pairs and locked aggregate results
+predictions.npz    Pair-level decisions for the retained structural models
+outcomes.npz       Paired common-noise outcomes for the effect-existence posterior
+```
 
-## flagshipBlindspot
+The graph-orbit cross-spectrum and coloured bispectrum use stored graph-class orbit (this needs to be improved ...). The X-Z overlap 2-WL entry is computed from one BB presentation.
 
-- **role:** compact trust-anchor example
-- **pair:** 31/37, two `[[72,4,8]]` codes with equal minimum-Pauli multiplicity
-- **used for:** demonstrating a conventional-feature blindspot and the production weight-3 decoder difference
+## task2
 
-## regeneration
+General ranking on sequential whole-construction-group holdouts.
 
-The source specifications and frozen outcome arrays are under `configs/` and `sources/`. Rebuild the normalised dataset files with:
+```text
+528 codes total
+336 held-out predictions
+28 held-out groups
+1,152 stored decoder trials per code
+```
+
+Files:
+
+```text
+dataset.json       Code recipes, A-E split and selected model registry
+data.npz           Exact, PW2, chain and expansion inputs
+predictions.npz    Frozen held-out predictions used by the comparison script
+```
+
+Mean within-group Spearman is the main metric
+
+## task3
+
+Selection of one best code from each candidate pool.
+
+```text
+28 sequential replay pools
+80 frozen prospective pools
+12 candidates per prospective pool
+```
+
+Files:
+
+```text
+dataset.json             Selected model list
+predictions.npz          inputs, scores and targets
+prospectivePools.npz     Exact and expansion inputs for the 80 frozen pools
+prospectiveSummary.json  SDMix4 result
+```
+
+Exact-best hits are primary, regret is the secondary
+
+## Build the final datasets
+
+Validate datasets:
 
 ```bash
 python scripts/buildBenchmarkDatasets.py --name all
 ```
 
-The generated outputs in this repository were produced with that command. The source outcomes are the audited production runs; the constructor recomputes the BB codes and current feature blocks and checks the pair-level power/cross-spectrum conditions.

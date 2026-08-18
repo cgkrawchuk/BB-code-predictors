@@ -96,3 +96,69 @@ def colouredSecondOrderMatrix(ell: int, m: int, aSupport: Sequence[Point], bSupp
 def vectorDigest(vector: np.ndarray, decimals: int = 9) -> str:
     values = cleanRound(np.asarray(vector), decimals).astype("<f8", copy=False)
     return hashlib.sha256(values.tobytes()).hexdigest()
+
+
+def canonicalCrossSignature(ell: int, m: int, aSupport: Sequence[Point], bSupport: Sequence[Point], decimals: int = 9) -> tuple[float, ...]:
+    from bbqldpc.groups import applyHomomorphism, canonicalSupport, enumerateAutomorphisms
+    best: tuple[float, ...] | None = None
+    shape = (ell, m)
+    for automorphism in enumerateAutomorphisms(ell, m):
+        transformedA = canonicalSupport(ell, m, tuple(applyHomomorphism(automorphism, point, shape) for point in aSupport))
+        transformedB = canonicalSupport(ell, m, tuple(applyHomomorphism(automorphism, point, shape) for point in bSupport))
+        for left, right in ((transformedA, transformedB), (transformedB, transformedA)):
+            crossSpectrum = supportFourierTransform(ell, m, left) * np.conjugate(supportFourierTransform(ell, m, right))
+            values = cleanRound(np.stack([crossSpectrum.real, crossSpectrum.imag], axis=-1), decimals)
+            signature = tuple(float(value) for value in values.ravel())
+            if best is None or signature < best:
+                best = signature
+    if best is None:
+        raise RuntimeError("cross-spectrum canonicalisation produced no signature")
+    return best
+
+
+def _colouredTripleTensor(ell: int, m: int, first: Sequence[Point], second: Sequence[Point], third: Sequence[Point]) -> np.ndarray:
+    order = ell * m
+    tensor = np.zeros((order, order), dtype=np.uint8)
+    for x in first:
+        for y in second:
+            for z in third:
+                firstDifference = ((x[0] - z[0]) % ell) * m + ((x[1] - z[1]) % m)
+                secondDifference = ((y[0] - z[0]) % ell) * m + ((y[1] - z[1]) % m)
+                tensor[firstDifference, secondDifference] += 1
+    return tensor
+
+
+def colouredTripleSignature(ell: int, m: int, aSupport: Sequence[Point], bSupport: Sequence[Point]) -> tuple[int, ...]:
+    import itertools
+    from bbqldpc.groups import applyHomomorphism, canonicalSupport, enumerateAutomorphisms
+    best: tuple[int, ...] | None = None
+    shape = (ell, m)
+    colourWords = tuple(itertools.product((0, 1), repeat=3))
+    for automorphism in enumerateAutomorphisms(ell, m):
+        transformedA = canonicalSupport(ell, m, tuple(applyHomomorphism(automorphism, point, shape) for point in aSupport))
+        transformedB = canonicalSupport(ell, m, tuple(applyHomomorphism(automorphism, point, shape) for point in bSupport))
+        for supports in ((transformedA, transformedB), (transformedB, transformedA)):
+            values: list[int] = []
+            for firstColour, secondColour, thirdColour in colourWords:
+                tensor = _colouredTripleTensor(ell, m, supports[firstColour], supports[secondColour], supports[thirdColour])
+                values.extend(int(value) for value in tensor.ravel())
+            signature = tuple(values)
+            if best is None or signature < best:
+                best = signature
+    if best is None:
+        raise RuntimeError("coloured-bispectrum canonicalisation produced no signature")
+    return best
+
+
+def graphOrbitSignature(recipeSignatures: Sequence[tuple]) -> tuple:
+    if not recipeSignatures:
+        raise ValueError("a graph class needs at least one recipe presentation")
+    return min(recipeSignatures)
+
+
+def crossThenBispectrumSeparates(leftCross: tuple, rightCross: tuple, leftBispectrum: tuple | None = None, rightBispectrum: tuple | None = None) -> bool:
+    if leftCross != rightCross:
+        return True
+    if leftBispectrum is None or rightBispectrum is None:
+        return False
+    return leftBispectrum != rightBispectrum

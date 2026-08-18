@@ -1,0 +1,8 @@
+role,model,distinctSeparated,equivalentFalsePositives,decoderSamples
+simple baseline,kd/n^2,0/14,n/a,0
+good baseline,Simple exact pairwise XGBoost,0/335,0/265,0
+paper comparator,Shared three-view chain-complex embedding discriminator,193/335,12/265,0
+decoder assisted,Paired effect-existence posterior,behavioural AUC 0.949,not structural,256
+best original,Graph-orbit cross-spectrum,334/335,0/265,0
+original alternative,One-round X-Z overlap 2-WL fingerprint,259/335,0/265,0
+Fourier tie-breaker,Full coloured bispectrum,335/335,0/265,0

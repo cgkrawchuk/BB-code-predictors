@@ -1,0 +1,66 @@
+{
+  "description": "Best-code selection benchmark on 28 sequential replay pools plus 80 frozen prospective pools.",
+  "frozenResults": {
+    "chainGpProbabilityBest": {
+      "groups": 28,
+      "meanRegret": 0.0654006968641115,
+      "replayHits": 1
+    },
+    "dpbr64TopOne": {
+      "groups": 28,
+      "meanRegret": 0.006097560975609757,
+      "replayHits": 6
+    },
+    "exactXgboost": {
+      "groups": 28,
+      "meanRegret": 0.007560975609756098,
+      "replayHits": 5
+    },
+    "sdmix4": {
+      "groups": 28,
+      "meanRegret": 0.008397212543554007,
+      "replayHits": 8
+    }
+  },
+  "models": [
+    {
+      "available": false,
+      "id": "kdOverN2",
+      "kind": "simple baseline",
+      "name": "kd/n^2"
+    },
+    {
+      "id": "exactXgboost",
+      "kind": "good baseline",
+      "name": "Simple exact XGBoost"
+    },
+    {
+      "id": "chainGpProbabilityBest",
+      "kind": "paper comparator",
+      "name": "Chain-complex GP probability-of-best selector"
+    },
+    {
+      "decoderTrialsPerCandidate": 64,
+      "id": "dpbr64TopOne",
+      "kind": "decoder assisted",
+      "name": "DPBR-64 top-one selection"
+    },
+    {
+      "id": "sdmix4",
+      "kind": "best original",
+      "name": "Exact + Expansion SDMix4",
+      "seeds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "temperature": 0.15
+    }
+  ],
+  "predictions": "predictions.npz",
+  "prospectivePools": "prospectivePools.npz",
+  "prospectiveSummary": "prospectiveSummary.json",
+  "schemaVersion": 2,
+  "task": 3
+}

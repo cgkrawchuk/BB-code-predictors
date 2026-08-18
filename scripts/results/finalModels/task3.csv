@@ -1,0 +1,6 @@
+role,model,replayHits,meanRegret,prospectiveHits,decoderSamples
+simple baseline,kd/n^2,n/a,n/a,n/a,0
+good baseline,Simple exact XGBoost,5/28,0.007561,n/a,0
+paper comparator,Chain-complex GP probability-of-best selector,1/28,0.065401,n/a,0
+decoder assisted,DPBR-64 top-one selection,6/28,0.006098,n/a,64
+best original,Exact + Expansion SDMix4,8/28,0.008397,18/80,0

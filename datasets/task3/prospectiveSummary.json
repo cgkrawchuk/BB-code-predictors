@@ -1,0 +1,13 @@
+{
+  "all80": {
+    "bestHits": 18,
+    "groups": 80,
+    "meanRegret": 0.004547,
+    "regretAbove0.01": 10
+  },
+  "source": "Independent result supplied with the final-round handoff.",
+  "unbiased48": {
+    "bestHits": 10,
+    "groups": 48
+  }
+}
