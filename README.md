@@ -1,4 +1,4 @@
-# BB qLDPC discovery
+# BB code predictors
 
 Current repository is for constructing bivariate-bicycle codes, calculating exact and Fourier features, generating BP-LSD logical-error labels, and ranking candidate codes.
 
@@ -39,10 +39,10 @@ python scripts/trainDpbr.py datasets/broadRanking --output models/dpbr
 
 ### current predictors 
 
-- **exact XGBoost** - zero-decoder-cost structural prior
-- **direct low-precision BP-LSD ranking** - strongest simple low-fidelity comparator
-- **DPBR** - updates separate priors for fallback entry, failure after fallback and BP-converged failure, then recombines them through `p_L = f q + (1-f)b`
-- **cross-spectrum** - structural discriminator for individual-power collisions; retained as mathematics and a blindspot test, not as a universal LER predictor
+- **exact XGBoost** - zero-decoder cost baseline
+- **direct low-precision BP-LSD ranking** - simple comparator
+- **DPBR** - updates separate priors for: fallback entry, failure after fallback and BP-converged failure, then recombines them through `p_L = f q + (1-f)b`
+- **cross-spectrum** - structural discriminator for individual-power collisions, not useful as a universal LER predictor
 
 ## code organisation
 
@@ -55,7 +55,7 @@ python scripts/trainDpbr.py datasets/broadRanking --output models/dpbr
 
 ## tutorials
 
-Run the examples below to see what the main functions are
+Some example scripts that demonstrate the main functions 
 
 ```bash
 python tutorials/01BuildCode.py
