@@ -1,0 +1,49 @@
+{
+  "passed": false,
+  "schemaVersion": 1,
+  "task2": {
+    "chainGp": {
+      "maximumAbsoluteDifference": 2.173844172587147e-07,
+      "passed": false
+    },
+    "chainGpLogStd": {
+      "maximumAbsoluteDifference": 4.228891459234774e-09,
+      "passed": true
+    },
+    "dpbr64": {
+      "maximumAbsoluteDifference": 1.0906690273149167e-08,
+      "passed": true
+    },
+    "exactXgboost": {
+      "maximumAbsoluteDifference": 7.4069959055123036e-09,
+      "passed": true
+    },
+    "pw2Xgboost": {
+      "maximumAbsoluteDifference": 2.9802322387695312e-08,
+      "passed": false
+    }
+  },
+  "task3Prospective": {
+    "maximumAbsoluteDifference": 0.0,
+    "passed": true,
+    "selectionMismatches": 0
+  },
+  "task3Replay": {
+    "chainGpProbabilityBest": {
+      "maximumAbsoluteDifference": 0.007450000000000012,
+      "passed": false
+    },
+    "dpbr64TopOne": {
+      "maximumAbsoluteDifference": 0.0,
+      "passed": true
+    },
+    "exactXgboost": {
+      "maximumAbsoluteDifference": 0.0,
+      "passed": true
+    },
+    "sdmix4": {
+      "maximumAbsoluteDifference": 1.1102230246251565e-16,
+      "passed": true
+    }
+  }
+}

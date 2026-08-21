@@ -88,7 +88,9 @@ def compareTask3(root: Path) -> list[dict]:
     manifest = loadFinalManifest(root, "task3")
     names = {model["id"]: model["name"] for model in manifest["models"]}
     roles = {model["id"]: model["kind"] for model in manifest["models"]}
-    frozen = manifest["frozenResults"]
+    values = np.load(root / "task3" / manifest["predictions"], allow_pickle=False)
+    target = values["target"]
+    groups = values["groups"]
     rows = [{"role": roles["kdOverN2"], "model": names["kdOverN2"], "replayHits": "n/a", "meanRegret": "n/a", "prospectiveHits": "n/a", "decoderSamples": 0}]
     for modelId, samples in (
         ("exactXgboost", 0),
@@ -96,14 +98,14 @@ def compareTask3(root: Path) -> list[dict]:
         ("dpbr64TopOne", 64),
         ("sdmix4", 0),
     ):
-        metrics = frozen[modelId]
+        metrics = bestSelectionMetrics(target, values[modelId], groups)
         prospective = "n/a"
         if modelId == "sdmix4":
             summary = json.loads((root / "task3" / manifest["prospectiveSummary"]).read_text())
             prospective = f"{summary['all80']['bestHits']}/{summary['all80']['groups']}"
         rows.append({
             "role": roles[modelId], "model": names[modelId],
-            "replayHits": f"{metrics['replayHits']}/{metrics['groups']}",
+            "replayHits": f"{metrics['bestHits']}/{metrics['groups']}",
             "meanRegret": f"{metrics['meanRegret']:.6f}",
             "prospectiveHits": prospective, "decoderSamples": samples,
         })

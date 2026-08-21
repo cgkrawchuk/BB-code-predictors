@@ -1,0 +1,180 @@
+{
+  "models": [
+    {
+      "path": "task2/foldC/chainGp.joblib",
+      "scope": "foldC",
+      "sha256": "4e9efb8f44bfe38b1b72dd6fbf34c1a427d1f6ef65b3ef1ca79befead5a158bb",
+      "task": 2
+    },
+    {
+      "path": "task2/foldC/dpbr/b_prior_xgb.joblib",
+      "scope": "foldC",
+      "sha256": "0b3756a19aa18697f89695d403b6c4402f7af73042a5f2841801f06d5782fa8d",
+      "task": 2
+    },
+    {
+      "path": "task2/foldC/dpbr/f_prior_xgb.joblib",
+      "scope": "foldC",
+      "sha256": "0447cf3f9dff92ef88cc1afe73d400945404e9dc9631888ad11dab0643a6b129",
+      "task": 2
+    },
+    {
+      "path": "task2/foldC/dpbr/ler_prior_xgb.joblib",
+      "scope": "foldC",
+      "sha256": "f5a4de017a3e991fabc78c6bd5b927b7c910145dd084d6b75b4b583385fb78f6",
+      "task": 2
+    },
+    {
+      "path": "task2/foldC/dpbr/q_prior_xgb.joblib",
+      "scope": "foldC",
+      "sha256": "2c5c7b8255dee1c92e46ee4e9ccff855b3857cde5120bad2372ab3c4d8e77c8a",
+      "task": 2
+    },
+    {
+      "path": "task2/foldC/exactXgboost.joblib",
+      "scope": "foldC",
+      "sha256": "c364a57b33e763a59ed6b37abc0fa32f7564a8909b5f3edd1d7b61d8da4e2848",
+      "task": 2
+    },
+    {
+      "path": "task2/foldC/pw2Xgboost.joblib",
+      "scope": "foldC",
+      "sha256": "e66d54ba1db7e51c5d21e22d0cc948e298b9a9e5e0bfe10dd0e611897e88fdd9",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/chainGp.joblib",
+      "scope": "foldD",
+      "sha256": "da0e1abe8f1f1600ac68ef14bf5cb5a7d88171c1fde37dbaa6f340c5f820e9a0",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/dpbr/b_prior_xgb.joblib",
+      "scope": "foldD",
+      "sha256": "0b3756a19aa18697f89695d403b6c4402f7af73042a5f2841801f06d5782fa8d",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/dpbr/f_prior_xgb.joblib",
+      "scope": "foldD",
+      "sha256": "0447cf3f9dff92ef88cc1afe73d400945404e9dc9631888ad11dab0643a6b129",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/dpbr/ler_prior_xgb.joblib",
+      "scope": "foldD",
+      "sha256": "f5a4de017a3e991fabc78c6bd5b927b7c910145dd084d6b75b4b583385fb78f6",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/dpbr/q_prior_xgb.joblib",
+      "scope": "foldD",
+      "sha256": "2c5c7b8255dee1c92e46ee4e9ccff855b3857cde5120bad2372ab3c4d8e77c8a",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/exactXgboost.joblib",
+      "scope": "foldD",
+      "sha256": "38d703dd3f1e22c8f9de9d0a4a61720e8e7f0a7a684e8aae67379b44dc9749f5",
+      "task": 2
+    },
+    {
+      "path": "task2/foldD/pw2Xgboost.joblib",
+      "scope": "foldD",
+      "sha256": "eca3c7507b97567150b60531657175f4b1663651546bc9adbe7fed6c53a77f80",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/chainGp.joblib",
+      "scope": "foldE",
+      "sha256": "7fd374f277dfde5460745c0c2ecc15af275c41d910a6da9e05d044ec5f1afec2",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/dpbr/b_prior_xgb.joblib",
+      "scope": "foldE",
+      "sha256": "0b3756a19aa18697f89695d403b6c4402f7af73042a5f2841801f06d5782fa8d",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/dpbr/f_prior_xgb.joblib",
+      "scope": "foldE",
+      "sha256": "0447cf3f9dff92ef88cc1afe73d400945404e9dc9631888ad11dab0643a6b129",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/dpbr/ler_prior_xgb.joblib",
+      "scope": "foldE",
+      "sha256": "f5a4de017a3e991fabc78c6bd5b927b7c910145dd084d6b75b4b583385fb78f6",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/dpbr/q_prior_xgb.joblib",
+      "scope": "foldE",
+      "sha256": "2c5c7b8255dee1c92e46ee4e9ccff855b3857cde5120bad2372ab3c4d8e77c8a",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/exactXgboost.joblib",
+      "scope": "foldE",
+      "sha256": "44bf7b78a9ac553b362688315b0a7c201e41fa61379cd7b16e814a808efb3b97",
+      "task": 2
+    },
+    {
+      "path": "task2/foldE/pw2Xgboost.joblib",
+      "scope": "foldE",
+      "sha256": "ea8ac6fa23e20eaa5d5b724958a676982923660103123b0ce65e4b937d97d81a",
+      "task": 2
+    },
+    {
+      "path": "task3/prospective/sdmix4.joblib",
+      "scope": "prospective",
+      "sha256": "d2f6e413a04acf88d4b782fb64adec578d5ef7fb11511c08078e792b63e9caf2",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/chainGpProbabilityBest.joblib",
+      "scope": "replay",
+      "sha256": "a8b3bb108a8dedbbe589d70a27d362ca652adf83cbb2b33d6c9921438e195709",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/dpbr/b_prior_xgb.joblib",
+      "scope": "replay",
+      "sha256": "0b3756a19aa18697f89695d403b6c4402f7af73042a5f2841801f06d5782fa8d",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/dpbr/f_prior_xgb.joblib",
+      "scope": "replay",
+      "sha256": "0447cf3f9dff92ef88cc1afe73d400945404e9dc9631888ad11dab0643a6b129",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/dpbr/ler_prior_xgb.joblib",
+      "scope": "replay",
+      "sha256": "f5a4de017a3e991fabc78c6bd5b927b7c910145dd084d6b75b4b583385fb78f6",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/dpbr/q_prior_xgb.joblib",
+      "scope": "replay",
+      "sha256": "2c5c7b8255dee1c92e46ee4e9ccff855b3857cde5120bad2372ab3c4d8e77c8a",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/exactXgboost.joblib",
+      "scope": "replay",
+      "sha256": "c15c058783435885ee20a9dc4c5828153783def4ef020521f5f4b2d63db4c1c9",
+      "task": 3
+    },
+    {
+      "path": "task3/replay/sdmix4.joblib",
+      "scope": "replay",
+      "sha256": "e984a373d9ec9673f56061efcd65e5e3c36c06f0cfa9c30d9ebd82b0a7933213",
+      "task": 3
+    }
+  ],
+  "schemaVersion": 1,
+  "verificationCommand": "python scripts/evaluateSavedModels.py"
+}

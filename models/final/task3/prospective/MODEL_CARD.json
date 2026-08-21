@@ -1,0 +1,18 @@
+{
+  "input_dimensions": {
+    "exact": 61,
+    "expansion": 18
+  },
+  "name": "Exact+Expansion SDMix4 reconstruction",
+  "qualification": "Reconstructed model trained on all 528 archived codes; not the unavailable raw model bundle from the user-supplied independent final round.",
+  "schema_version": 1,
+  "seeds": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "temperature": 0.15,
+  "training_codes": 528,
+  "training_groups": 44
+}

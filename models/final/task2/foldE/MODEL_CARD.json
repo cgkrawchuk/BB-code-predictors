@@ -1,0 +1,19 @@
+{
+  "dpbr": {
+    "budget": 64,
+    "concentration": 64,
+    "source": "frozen operational pathway priors"
+  },
+  "fold": "E",
+  "schemaVersion": 1,
+  "target": "log smoothed LER",
+  "task": 2,
+  "testSplit": "E",
+  "trainSplits": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "validationGroup": "6x39"
+}

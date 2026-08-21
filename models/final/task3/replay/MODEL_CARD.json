@@ -1,0 +1,13 @@
+{
+  "models": [
+    "exactXgboost",
+    "chainGpProbabilityBest",
+    "dpbr64TopOne",
+    "sdmix4"
+  ],
+  "schemaVersion": 1,
+  "scope": "historical-only replay",
+  "task": 3,
+  "testData": "datasets/task3/replayData.npz",
+  "trainingData": "datasets/task3/trainingData.npz"
+}

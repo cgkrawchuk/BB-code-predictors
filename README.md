@@ -70,4 +70,3 @@ python tutorials/09UseFrozenPredictor.py
 ```
 
 
-

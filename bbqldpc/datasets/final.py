@@ -9,6 +9,18 @@ import numpy as np
 
 
 FINAL_TASKS = ("task1", "task2", "task3")
+_MANIFEST_FILE_KEYS = (
+    "predictions",
+    "data",
+    "pairedOutcomes",
+    "dpbrTrainingData",
+    "trainingData",
+    "replayData",
+    "codes",
+    "prospectivePools",
+    "prospectiveSelections",
+    "prospectiveSummary",
+)
 
 
 def loadFinalManifest(datasetRoot: Path, task: str) -> dict[str, Any]:
@@ -24,9 +36,9 @@ def loadFinalManifest(datasetRoot: Path, task: str) -> dict[str, Any]:
 def validateFinalDataset(datasetRoot: Path, task: str) -> None:
     root = Path(datasetRoot) / task
     manifest = loadFinalManifest(datasetRoot, task)
-    for key in ("predictions", "data", "pairedOutcomes", "prospectivePools", "prospectiveSummary"):
+    for key in _MANIFEST_FILE_KEYS:
         value = manifest.get(key)
-        if value is not None and not (root / value).exists():
+        if isinstance(value, str) and not (root / value).exists():
             raise FileNotFoundError(root / value)
     predictions = manifest.get("predictions")
     if predictions:
@@ -35,6 +47,13 @@ def validateFinalDataset(datasetRoot: Path, task: str) -> None:
                 raise ValueError(f"{task} has no prediction rows")
             if "pairIds" in values.files and len(values["pairIds"]) == 0:
                 raise ValueError(f"{task} has no pair predictions")
+    if task == "task3":
+        with np.load(root / manifest["trainingData"], allow_pickle=False) as values:
+            if not {"ids", "exact", "expansion", "chain", "target"}.issubset(values.files):
+                raise ValueError("Task 3 trainingData is missing model inputs or targets")
+        with np.load(root / manifest["replayData"], allow_pickle=False) as values:
+            if not {"ids", "exact", "expansion", "chain", "target", "sourceIndex"}.issubset(values.files):
+                raise ValueError("Task 3 replayData is missing model inputs or targets")
 
 
 def buildFinalDataset(sourceRoot: Path, outputRoot: Path, task: str) -> Path:
@@ -46,8 +65,8 @@ def buildFinalDataset(sourceRoot: Path, outputRoot: Path, task: str) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     manifest = loadFinalManifest(sourceRoot, task)
     paths = {"dataset.json"}
-    for key in ("predictions", "data", "pairedOutcomes", "prospectivePools", "prospectiveSummary"):
-        if manifest.get(key):
+    for key in _MANIFEST_FILE_KEYS:
+        if isinstance(manifest.get(key), str):
             paths.add(str(manifest[key]))
     for relative in sorted(paths):
         shutil.copy2(source / relative, output / relative)

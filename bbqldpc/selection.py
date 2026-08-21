@@ -23,6 +23,22 @@ _EXPANSION_PARAMETERS = {
 }
 
 
+def _topThreeRelevance(target: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    values = np.asarray(target, dtype=float)
+    groupValues = np.asarray(groups)
+    groupNames = list(dict.fromkeys(groupValues.tolist()))
+    groupMap = {group: index for index, group in enumerate(groupNames)}
+    queryIds = np.asarray([groupMap[group] for group in groupValues], dtype=np.uint32)
+    relevance = np.zeros(len(values), dtype=float)
+    for group in groupNames:
+        indices = np.flatnonzero(groupValues == group)
+        order = np.argsort(values[indices], kind="stable")
+        count = min(3, len(order))
+        relevance[indices[order[:count]]] = np.asarray((3.0, 2.0, 1.0))[:count]
+    sortedIndices = np.argsort(queryIds, kind="stable")
+    return relevance, queryIds, sortedIndices
+
+
 def winnerProbabilities(seedScores: np.ndarray, groups: np.ndarray, temperature: float = SDMIX4_TEMPERATURE) -> np.ndarray:
     scores = np.asarray(seedScores, dtype=float)
     groupValues = np.asarray(groups)
@@ -60,8 +76,9 @@ class SdMix4Selector:
         combined = np.hstack([exact, expansion])
         for model in self.exactModels:
             model.fit(exact, logTarget)
+        relevance, queryIds, order = _topThreeRelevance(values, np.asarray(groups))
         for model in self.expansionModels:
-            model.fit(combined, values, np.asarray(groups))
+            model.model.fit(combined[order], relevance[order], qid=queryIds[order])
         return self
 
     def predictProbability(self, exactFeatures: np.ndarray, expansionFeatures: np.ndarray, groups: np.ndarray) -> np.ndarray:

@@ -1,25 +1,42 @@
 {
+  "codes": "codes.json",
   "description": "Best-code selection benchmark on 28 sequential replay pools plus 80 frozen prospective pools.",
   "frozenResults": {
     "chainGpProbabilityBest": {
       "groups": 28,
-      "meanRegret": 0.0654006968641115,
-      "replayHits": 1
+      "maximumRegret": 0.5034146341463415,
+      "meanRegret": 0.04982578397212544,
+      "meanSpearman": -0.03463273673187887,
+      "regretAbove0.01": 17,
+      "replayHits": 1,
+      "topThreeHits": 10
     },
     "dpbr64TopOne": {
       "groups": 28,
-      "meanRegret": 0.006097560975609757,
-      "replayHits": 6
+      "maximumRegret": 0.020487804878048778,
+      "meanRegret": 0.006097560975609756,
+      "meanSpearman": 0.701043750601787,
+      "regretAbove0.01": 5,
+      "replayHits": 6,
+      "topThreeHits": 14
     },
     "exactXgboost": {
       "groups": 28,
-      "meanRegret": 0.007560975609756098,
-      "replayHits": 5
+      "maximumRegret": 0.03414634146341464,
+      "meanRegret": 0.008222996515679442,
+      "meanSpearman": 0.5322627690035837,
+      "regretAbove0.01": 8,
+      "replayHits": 4,
+      "topThreeHits": 11
     },
     "sdmix4": {
       "groups": 28,
-      "meanRegret": 0.008397212543554007,
-      "replayHits": 8
+      "maximumRegret": 0.03414634146341464,
+      "meanRegret": 0.010069686411149827,
+      "meanSpearman": 0.5443555744134174,
+      "regretAbove0.01": 8,
+      "replayHits": 4,
+      "topThreeHits": 12
     }
   },
   "models": [
@@ -59,8 +76,13 @@
     }
   ],
   "predictions": "predictions.npz",
+  "prospectiveLabelNote": "The 960 prospective candidates have frozen features and selections, but the per-candidate decoder labels from the independent final round were not present in the archived handoff.",
+  "prospectiveLabelsAvailable": false,
   "prospectivePools": "prospectivePools.npz",
+  "prospectiveSelections": "prospectiveSelections.csv",
   "prospectiveSummary": "prospectiveSummary.json",
+  "replayData": "replayData.npz",
   "schemaVersion": 2,
-  "task": 3
+  "task": 3,
+  "trainingData": "trainingData.npz"
 }

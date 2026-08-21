@@ -3,7 +3,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 data/
-models/
+models/*
+!models/final/
+!models/final/**
 .DS_Store
 
 tutorialOutput/

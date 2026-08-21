@@ -1,0 +1,36 @@
+{
+  "files": {
+    "b_prior_xgb.joblib": "0b3756a19aa18697f89695d403b6c4402f7af73042a5f2841801f06d5782fa8d",
+    "f_prior_xgb.joblib": "0447cf3f9dff92ef88cc1afe73d400945404e9dc9631888ad11dab0643a6b129",
+    "ler_prior_xgb.joblib": "f5a4de017a3e991fabc78c6bd5b927b7c910145dd084d6b75b4b583385fb78f6",
+    "q_prior_xgb.joblib": "2c5c7b8255dee1c92e46ee4e9ccff855b3857cde5120bad2372ab3c4d8e77c8a",
+    "training_summary.npz": "706853410d0bf9ac346d20730b9a780703ca02c61228204e6415d23ebb86db1d"
+  },
+  "limitations": [
+    "Validated only for the tested BB family, code-capacity depolarising p=0.07, and production ldpc 2.4.1 BP-LSD configuration.",
+    "Posterior-predictive intervals are under-dispersed and require calibration before nominal uncertainty claims.",
+    "External SOTA is not established without a shared benchmark against the original published implementation."
+  ],
+  "model_version": "dpbr_v1",
+  "name": "Decoder-Pathway Bayesian Ranker",
+  "pathway": {
+    "b": "P(logical failure | BP converged)",
+    "f": "P(BP fallback)",
+    "identity": "p_L=f*q+(1-f)*b",
+    "q": "P(logical failure | fallback)"
+  },
+  "recommended": {
+    "low_fidelity_trials": 64,
+    "prior_concentration": 64,
+    "secondary_concentration": 32,
+    "secondary_trials": 128
+  },
+  "schema_version": 1,
+  "status": "post-validation deployment fit; not additional validation evidence",
+  "training": {
+    "codes": 288,
+    "feature_dim": 61,
+    "group_strata": 24,
+    "trials_per_code": 1152
+  }
+}
