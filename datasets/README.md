@@ -48,6 +48,8 @@ Mean within-group Spearman is the main metric
 ## task3
 
 Selection of one best code from each candidate pool.
+Note: SDMix4 trained on the task 2 dataset and evaluated on the prospective pools.
+The other models are trained and evaluated on splits of the task 2 dataset as per splits in trainingData.npz.
 
 ```text
 28 sequential replay pools
@@ -59,9 +61,10 @@ Files:
 
 ```text
 dataset.json             Selected model list
-predictions.npz          inputs, scores and targets
-prospectivePools.npz     Exact and expansion inputs for the 80 frozen pools
+predictions.npz          inputs, scores and targets (evaluation)
+prospectivePools.npz     Exact and expansion inputs for the 80 frozen training pools
 prospectiveSummary.json  SDMix4 result
+trainingData.npz         labelled training data for the 80 frozen pools
 ```
 
 Exact-best hits are primary, regret is the secondary

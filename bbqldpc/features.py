@@ -11,6 +11,17 @@ from bbqldpc.expansion import extractExpansion18Features
 from bbqldpc.pseudoweight import extractPw2Features
 
 
+# record fixed length items so we can extract specific data from the features later
+FIXED_LENGTHS = {
+    "distributionStats": 9,
+    "cycleFeatures": 4,
+    "powerFeatures": 27,
+    "tannerFeatures": 29,
+    "scalarFeatures": 12,
+    "exactFeatures": 68, # power + tanner + scalar,
+    "dpbrFixed": 7,
+}
+
 def distributionStats(values: np.ndarray) -> np.ndarray:
     array = np.asarray(values, dtype=float)
     quantiles = np.quantile(array, [0.10, 0.25, 0.50, 0.75, 0.90], axis=0)
@@ -49,15 +60,36 @@ def calculateTannerSpectrumFeatures(code: BuiltBbCode) -> np.ndarray:
     return np.concatenate([distributionStats(spectrumRows), nearZero])
 
 
-def extractExactFeatures(code: BuiltBbCode) -> np.ndarray:
+def extractScalarFeatures(code: BuiltBbCode) -> np.ndarray:
     groupOrder = code.spec.ell * code.spec.m
     firstFactor, secondFactor = invariantFactors(code.spec.ell, code.spec.m)
     rawCycles = [*countShortCycles(code.hx), *countShortCycles(code.hz)]  # lifted-product cycle reference: https://arxiv.org/abs/2607.13666
     cyclePairs = canonicalCyclePairs(rawCycles)
     cycleValues = np.asarray([value for pair in cyclePairs for value in pair], dtype=float)
-    scalarFeatures = np.asarray([math.log(2 * groupOrder), math.log1p(code.k), code.k / (2 * groupOrder), math.log1p(firstFactor), math.log1p(secondFactor), firstFactor / secondFactor, float(firstFactor == 1), math.log1p(groupOrder), *list(np.log1p(cycleValues) / math.log1p(max(2, groupOrder ** 3)))], dtype=float)
-    return np.concatenate([scalarFeatures, calculatePowerFeatures(code), calculateTannerSpectrumFeatures(code)]).astype(np.float32)
+    return np.asarray([
+        math.log(2 * groupOrder),
+        math.log1p(code.k),
+        code.k / (2 * groupOrder),
+        math.log1p(firstFactor),
+        math.log1p(secondFactor),
+        firstFactor / secondFactor,
+        float(firstFactor == 1),
+        math.log1p(groupOrder),
+        *list(np.log1p(cycleValues) / math.log1p(max(2, groupOrder ** 3)))
+    ], dtype=float)
 
+
+def extractExactFeatures(code: BuiltBbCode) -> np.ndarray:
+    return np.concatenate([extractScalarFeatures(code), calculatePowerFeatures(code), calculateTannerSpectrumFeatures(code)]).astype(np.float32)
+
+
+def decompExactFeatures(exactFeatures: np.ndArray) -> dict[str, np.ndarray]:
+    assert exactFeatures.shape[0] == FIXED_LENGTHS["exactFeatures"], f"Expected feature length {FIXED_LENGTHS['exactFeatures']} but got {exactFeatures.shape[0]}"
+    return {
+        "scalarFeatures": exactFeatures[:FIXED_LENGTHS["scalarFeatures"]],
+        "powerFeatures": exactFeatures[FIXED_LENGTHS["scalarFeatures"]:FIXED_LENGTHS["scalarFeatures"] + FIXED_LENGTHS["powerFeatures"]],
+        "tannerFeatures": exactFeatures[FIXED_LENGTHS["powerFeatures"]:],
+    }
 
 
 def extractDpbrFeatures(code: BuiltBbCode) -> np.ndarray:
@@ -79,11 +111,37 @@ def extractDpbrFeatures(code: BuiltBbCode) -> np.ndarray:
         values.extend([float(np.mean(singularValues)), float(np.std(singularValues)), float(np.min(singularValues)), float(np.max(singularValues)), *[float(value) for value in np.quantile(singularValues, [0.10, 0.25, 0.50, 0.75, 0.90])]])
     return np.asarray(values, dtype=np.float32)
 
+
+def decompDpbrFeatures(features: np.ndArray) -> dict[str, np.ndarray]:
+    d = FIXED_LENGTHS["distributionStats"]
+    f = FIXED_LENGTHS['dpbrFixed']
+    assert features.shape[0] == d * 6 + f, f"Expected feature size {d * 6 + f} but got {features.shape[0]}"
+    decomp = {"fixedStats": features[:f]}
+    decomp.update({
+        name: features[f + d * i:f + d * (i + 1)]
+        for i, name in enumerate([
+            "powerA", "powerB", "minAB", "maxAB", "Hx", "Hz"
+        ])
+    })
+    return decomp
+
+
 def extractCrossSummaryFeatures(code: BuiltBbCode, exactFeatures: np.ndarray | None = None, crossTokens: np.ndarray | None = None) -> np.ndarray:
     exactBlock = extractExactFeatures(code) if exactFeatures is None else np.asarray(exactFeatures)
     tokenBlock = extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport) if crossTokens is None else np.asarray(crossTokens)
     covariance = np.cov(tokenBlock, rowvar=False, ddof=0)
     return np.concatenate([exactBlock, distributionStats(tokenBlock), covariance[np.triu_indices(tokenBlock.shape[1])]]).astype(np.float32)
+
+
+def extractCrossTokenFeatures(code: BuiltBbCode, crossTokens: np.ndarray | None = None) -> np.ndarray:
+    tokenBlock = extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport) if crossTokens is None else np.asarray(crossTokens)
+    return distributionStats(tokenBlock)
+
+
+def extractCrossTokenCovFeatures(code: BuiltBbCode, crossTokens: np.ndarray | None = None) -> np.ndarray:
+    tokenBlock = extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport) if crossTokens is None else np.asarray(crossTokens)
+    covariance = np.cov(tokenBlock, rowvar=False, ddof=0)
+    return covariance[np.triu_indices(tokenBlock.shape[1])]
 
 
 def extractFeatureBundle(code: BuiltBbCode) -> FeatureBundle:
@@ -118,6 +176,11 @@ class FeatureRegistry:
 
 featureRegistry = FeatureRegistry()
 featureRegistry.register("dpbr", extractDpbrFeatures)
+featureRegistry.register("scalar", extractScalarFeatures)
+featureRegistry.register("tanner", calculateTannerSpectrumFeatures)
+featureRegistry.register("power", calculatePowerFeatures)
+featureRegistry.register("XTokenDist", extractCrossTokenFeatures)
+featureRegistry.register("XTokenCov", extractCrossTokenCovFeatures)
 featureRegistry.register("exact", extractExactFeatures)
 featureRegistry.register("crossSummary", extractCrossSummaryFeatures)
 featureRegistry.register("crossTokens", lambda code: extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport))

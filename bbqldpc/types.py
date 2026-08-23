@@ -62,6 +62,7 @@ class FeatureBundle:
     exactFeatures: np.ndarray
     crossSummaryFeatures: np.ndarray
     crossTokens: np.ndarray
+    dpbrFeatures: np.ndarray
     metadata: dict[str, Any] = field(default_factory=dict)
     dpbrFeatures: np.ndarray | None = None
 

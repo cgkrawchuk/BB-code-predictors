@@ -108,19 +108,35 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
     hits = 0
     topThree = 0
     regrets: list[float] = []
+    sureness: list[float] = []
+    hits: list[bool] = []
     for group in dict.fromkeys(groupValues.tolist()):
         indices = np.flatnonzero(groupValues == group)
         order = indices[np.argsort(scoreValues[indices], kind="stable")]
         best = float(targetValues[indices].min())
         bestIndices = set(indices[np.flatnonzero(targetValues[indices] == best)].tolist())
-        hits += int(int(order[0]) in bestIndices)
+        hits.append(int(order[0]) in bestIndices)
         topThree += int(any(int(index) in bestIndices for index in order[:3]))
-        regrets.append(float(targetValues[order[0]] - best))
+        regret = float(targetValues[order[0]] - best)
+        regrets.append(regret)
+        sureness.append(
+            float(scoreValues[order[0]] - scoreValues[order[1]])
+            if regret == 0 else regret
+        )
     return {
         "groups": len(regrets),
-        "bestHits": hits,
+        "bestHits": sum(hits),
         "topThreeHits": topThree,
         "meanRegret": float(np.mean(regrets)) if regrets else float("nan"),
+        "varRegret": float(np.var(regrets)) if regrets else float("nan"),
         "maximumRegret": float(np.max(regrets)) if regrets else float("nan"),
+        "meanSureness": float(np.mean(sureness)) if sureness else float("nan"),
+        "meanSurenessWhenCorrect": float(np.mean(np.array(sureness) - np.array(regrets))) if sureness and regrets else float("nan"),
+        "varSurenessWhenCorrect": float(np.var(np.array(sureness) - np.array(regrets))) if sureness and regrets else float("nan"),
+        "maxSureness": float(np.max(sureness)) if sureness else float("nan"),
+        "minSureness": float(np.min(sureness)) if sureness else float("nan"),
         "regretAbove0.01": int(np.sum(np.asarray(regrets) > 0.01)),
+        "fullRegret": regrets,
+        "fullSureness": sureness,
+        "fullCorrectHit": hits,
     }
