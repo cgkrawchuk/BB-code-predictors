@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any
+import json
+import hashlib
 
 import numpy as np
 
@@ -82,6 +84,10 @@ class DecoderConfig:
     policyCount: int = 4
     seed: int = 20260814
     independentPolicyStreams: bool = True
+
+    def digest(self, length:int = 20) -> str:
+        payload = json.dumps(asdict(self), sort_keys=True).encode()
+        return hashlib.sha256(payload).hexdigest()[:length]
 
 
 @dataclass

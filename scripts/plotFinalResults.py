@@ -68,7 +68,10 @@ def plotTask3(rows: list[dict[str, str]], output: Path) -> None:
     plt.savefig(output, dpi=160)
     plt.close()
 
-
+EXACT_FEATURE_NAMES = ["scalar", "tanner", "power"]
+XSUMMARY_FEATURE_NAMES = ["XTokenDist", "XTokenCov"]
+DPBR_FEATURE_NAMES = ["powerA", "powerB", "minAB", "maxAB", "Hx", "Hz"]
+AGG_CLASH_FEATURE_NAMES = ["combined", "exact", "Xsummary", "exactXsummary", "dpbr"]
 CLASH_FEATURE_NAMES = [
     "scalar", "tanner", "power", # Exact
     "XTokenDist", "XTokenCov", # Cross Summary
@@ -123,14 +126,16 @@ def compute_split_features(codes: list[dict], loadpath: Path) -> pd.DataFrame:
 def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path) -> pd.DataFrame:
     if path.exists():
         clashesDf = pd.read_csv(path)
+        print("loaded clashes", clashesDf.keys())
     else:
+        LER_keys = [k for k in allFeaturesDf.keys() if 'LER' in k]
         clashes = [
             {
                 "left": left.codeId,
                 "right": right.codeId,
-                "LER_diff": abs(left.LER - right.LER) if 'LER' in allFeaturesDf else None,
+                **{ f"{k}_diff": abs(left[k] - right[k]) if k in allFeaturesDf else None  for k in LER_keys},
                 **{
-                    k:np.allclose(left[k], right[k])
+                    k:np.allclose(left[k], right[k], atol=1e-10)
                     for k in featureNames
                 }
             }
@@ -140,53 +145,88 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
         clashesDf = pd.DataFrame(clashes)
 
         clashesDf["combined"] = np.all([clashesDf[k] for k in featureNames], axis=0)
+        # Aggregate metrics
+        clashesDf["exact"] = np.all([clashesDf[k] for k in EXACT_FEATURE_NAMES], axis=0)
+        clashesDf["Xsummary"] = np.all([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES], axis=0)
+        clashesDf["exactXsummary"] = np.all([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES + EXACT_FEATURE_NAMES], axis=0)
+        clashesDf["dpbr"] = np.all([clashesDf[k] for k in DPBR_FEATURE_NAMES], axis=0)
+
         clashesDf["clash_weight"] = np.sum([clashesDf[k] for k in featureNames], axis=0)
         clashesDf.to_csv(path, index=False)
 
     print(f"\nClashes summary ({desc})")
     print("Proportion")
-    print(clashesDf.loc[:, CLASH_FEATURE_NAMES + ["combined"]].mean())
+    print(clashesDf.loc[:, CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES].mean())
     print("Count")
-    print(clashesDf.loc[:, CLASH_FEATURE_NAMES + ["combined"]].sum())
+    print(clashesDf.loc[:, CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES].sum())
 
     return clashesDf
 
 
+def addDetailToFp(filepath, detail):
+    return filepath.parent / (filepath.name.split('.')[0] + detail + filepath.suffix)
+
+
 def plot_group_hist(df:pd.DataFrame, title: str, filepath: Path, grouped_by: list[str] | None = None) -> None:
-    if "LER" not in df.columns:
+    LER_keys = [k for k in df.keys() if 'LER' in k]
+    if len(LER_keys)  == 0:
         print("No LER in df for", title)
         return
 
-    if grouped_by is not None:
-        ax = df.boxplot(by=grouped_by, column="LER", figsize=(10, 5), rot=90)
-        ax.semilogy()
-        ax.set_title(title)
-    else:
-        ax = df.plot.hist(y="LER", bins=500, title=title, logx=True, figsize=(10, 5), rot=90)
-        ax.set_xlabel("LER")
-    fig = ax.get_figure(root=True)
-    export_fig(fig, filepath)
+    for k in LER_keys:
+        if grouped_by is not None:
+            ax = df.boxplot(by=grouped_by, column=k, figsize=(10, 5), rot=90)
+            ax.semilogy()
+            ax.set_title(title)
+        else:
+            # Get logspace bins
+            bins = np.logspace(-4, 0, 100)
+            ax = df.plot.hist(y=k, bins=[0,] + bins, title=title, logx=True, figsize=(10, 5), rot=90, label="Logical error")
+            ax.axvline(float(k.split('LER@')[-1]), label="Physical error", linestyle="--")
+            ax.set_xlabel("Error rate")
+            ax.legend()
+        fig = ax.get_figure(root=True)
+        export_fig(fig, addDetailToFp(filepath, f"_{k}"))
+
+    # Plot the LER correlations for different PER values
+    ax = df.plot.scatter(x=LER_keys[-1], y=LER_keys[0], title=title, logx=True, logy=True, figsize=(10, 5), rot=90)
+    export_fig(ax.get_figure(root=True), addDetailToFp(filepath, f"_LER-correlations"))
 
 
-def vis_clashes(clashesDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path) -> None:
-    LERclashesDf = clashesDf.dropna(axis=0)
-    if len(LERclashesDf) > 0:
+def vis_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path) -> None:
+    LER_keys = [k.strip('_diff') for k in clashesDf.keys() if ('LER' in k)]
+    for k in LER_keys:
         fig, ax = plt.subplots(1,1, figsize=(10, 5))
         sorted_weights = sorted([w for w in clashesDf.clash_weight.unique() if w is not None])
         ax.violinplot([
-            clashesDf[clashesDf.clash_weight == w].LER_diff
+            clashesDf[clashesDf.clash_weight == w][f"{k}_diff"]
             for w in sorted_weights
         ], positions=sorted_weights, showmeans=True)
         ax.set_title(title)
         ax.grid(True)
-        ax.set_ylabel("LER diff")
+        ax.set_ylabel(f"{k} diff")
         ax.set_xlabel("Clash weight")
-        export_fig(fig, filepath)
+        export_fig(fig, addDetailToFp(filepath, f"_{k}"))
 
-    clashSummary = clashesDf.loc[:, CLASH_FEATURE_NAMES + ["combined"]].sum()
+        # Vis what the LER is for clashing points
+        n_clashes = []
+        mean_weight = []
+        for codeId in featuresDf["codeId"]:
+            subDf = clashesDf[(clashesDf.left == codeId) | (clashesDf.right == codeId)]
+            n_clashes.append(sum(subDf.clash_weight > 0))
+            mean_weight.append(subDf.clash_weight.mean())
+
+        featuresDf["n_clashes"] = n_clashes
+        featuresDf["mean_clash_weight"] = mean_weight
+
+        ax = featuresDf.plot.scatter(x=k, y="n_clashes", c="mean_clash_weight", logx=True, title=title)
+        ax.set_ylabel("Number of clashes")
+        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-counts_{k}'))
+
+    clashSummary = clashesDf.loc[:, CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES].sum()
     ax1 = clashSummary.plot.bar(rot=90, logy=True)
     ax1.grid(True)
-    export_fig(ax1.get_figure(root=True), filepath.parent / (filepath.name.split('.')[0] + 'pt2' + filepath.suffix))
+    export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts'))
 
 
 def summary_eval_stats(df: pd.DataFrame, modelNames: list[str], title: str, filepath: Path, grouping_keys: str = "group") -> None:
@@ -246,101 +286,180 @@ def summary_eval_stats(df: pd.DataFrame, modelNames: list[str], title: str, file
     return resultsDf
 
 
+
+def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
+    basePath = root / "codes" / task
+
+    manifest = json.loads((basePath / "codes.json").read_text())
+    codes = manifest["codes"]
+
+    splitFeaturesPath = basePath / manifest["splitFeatures"]
+    featuresDf = compute_split_features(codes, loadpath=splitFeaturesPath)
+
+    for lerPath in manifest["LER"]:
+        ler_data = json.loads((basePath / lerPath).read_text())
+        per = ler_data["config"]["physicalErrorRate"]
+        featuresDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
+
+    clashesDf = get_clashes_df(
+        featuresDf, CLASH_FEATURE_NAMES,
+        f"{task} codes",
+        path=basePath / "clashes.csv",
+    )
+
+    return {
+        "task": task,
+        "manifest": manifest,
+        "codes": codes,
+        "clashesDf": clashesDf,
+        "featuresDf": featuresDf,
+    }
+
+
+
+def extract_task_data(root: Path, outDir: Path, taskNo: int) -> dict[str, pd.DataFrame]:
+    manifest = loadFinalManifest(root, f"task{taskNo}")
+    if isinstance(manifest["codes"], str):
+        # assume filepath and load as json
+        code_data = json.loads((Path(root) / f"task{taskNo}" / manifest["codes"]).read_text())
+        codes = code_data["codes"]
+    else:
+        codes = manifest["codes"]
+
+    splitFeaturesPath = root / f"task{taskNo}" / "splitFeatures.npz"
+    featuresDf = compute_split_features(codes, loadpath=splitFeaturesPath)
+
+    for lerPath in manifest["LER"]:
+        ler_data = json.loads((Path(root) / f"task{taskNo}" / lerPath).read_text())
+        per = ler_data["config"]["physicalErrorRate"]
+        featuresDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
+
+    clashesDf = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Task {taskNo}", path=outDir / f"task{taskNo}_clashes.csv")
+
+    return {
+        "task": taskNo,
+        "manifest": manifest,
+        "codes": codes,
+        "clashesDf": clashesDf,
+        "featuresDf": featuresDf,
+    }
+
+
+def plot_basic_info(outDir: Path, task: int, clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, **kwargs):
+    plot_group_hist(
+        featuresDf, f"Task {task} LER histogram",
+        filepath=outDir / f"task-{task}_ler_hist.png"
+    )
+
+    vis_clashes(
+        clashesDf, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
+        filepath=outDir / f"task-{task}_clashes.png",
+    )
+
+
 def plotting(root: Path, outDir: Path):
-    # manifest1 = loadFinalManifest(root, "task1")
-    # codes1 = manifest1["codes"]
+    for task in ["adversarial", "sampled"]:
+        print(f"\n\n-------- Task {task} --------")
+        baseData = extract_code_data(root, task)
 
-    print("\n\n-------- Task 2 --------")
-    manifest2 = loadFinalManifest(root, "task2")
-    codes2 = manifest2["codes"]
-    codes2_df = pd.DataFrame(manifest2["codes"])
+        # Code and LER distributions
+        plot_basic_info(outDir, **baseData)
 
-    splitFeaturesPath2 = root / "task2" / "splitFeatures.npz"
-    features2_df = compute_split_features(codes2, loadpath=splitFeaturesPath2)
-
-    data2 = np.load(root / "task2" / manifest2["data"])
-    pred2 = np.load(root / "task2" / manifest2["predictions"])
-
-    data2_df = pd.DataFrame({
-        "codeId": [str(i) for i in data2["ids"]],
-        "n": data2["n"],
-        "k": data2["k"],
-        "LER": data2["target"],
-        "split": data2["split"],
-    })
-    modelNames2 = ['exactXgboost', 'chainGp', 'chainGpLogStd', 'dpbr64', 'pw2Xgboost', 'rawMaximumFractional']
-    pred2_df = pd.DataFrame({k: pred2[k] for k in pred2.keys()})
-    pred2_df["codeId"] = pred2_df.ids
-    # append LER and split info
-    data2_df_ = data2_df.set_index("codeId")
-    pred2_df["LER"] = [
-        data2_df_.loc[codeId].LER
-        for codeId in pred2_df.codeId
-    ]
-    pred2_df["split"] = [
-        data2_df_.loc[codeId].split
-        for codeId in pred2_df["codeId"]
-    ]
-
-    plot_group_hist(
-        data2_df, "Task2 LER histogram",
-        filepath=outDir / "task2_ler_hist.png"
-    )
-    plot_group_hist(
-        data2_df, "Task2 LER histogram by training split", grouped_by=["split"],
-        filepath=outDir / "task2split_ler_hist.png"
-    )
-    features2_df = pd.concat([features2_df, data2_df.LER], axis=1)
-    clashes2_df = get_clashes_df(features2_df, CLASH_FEATURE_NAMES, "Task 2", path=outDir / "task2_clashes.csv")
-    vis_clashes(
-        clashes2_df, CLASH_FEATURE_NAMES, "Task 2 clashes",
-        filepath=outDir / "task2_clashes.png",
-    )
-    summary_eval_stats(
-        pred2_df, modelNames2, "Task 2 combined scores",
-        grouping_keys=["group"],
-        filepath=outDir / "task2_scores.png",
-    )
-
-    print("\n\n-------- Task 3 --------")
-    manifest3 = loadFinalManifest(root, "task3")
-    codeManifest3 = json.loads((Path(root) / "task3" / "codes.json").read_text())
-    codes3 = codeManifest3["codes"]
-    codes3_df = pd.DataFrame(codes3)
-    pools3 = pd.DataFrame(codeManifest3["pools"])
-    splitFeaturesPath3 = root / "task3" / "splitFeatures.npz"
-    features3_df = compute_split_features(codes3, loadpath=splitFeaturesPath3)
-    modelNames3 = ["exactXgboost", "chainGpProbabilityBest", "dpbr64TopOne", "sdmix4"]
-
-    pred3 = np.load(root / "task3" / manifest3["predictions"])
-    replayData3 = np.load(root / "task3" / manifest3["predictions"])
-    replay3_df = pd.DataFrame({k: replayData3[k] for k in replayData3.keys()})
-    prospPools3 = np.load(root / "task3" / manifest3["prospectivePools"])
-    pred3_df = pd.DataFrame({k: pred3[k] for k in pred3})
-    pred3_df["LER"] = pred3_df["target"]  # alias
-
-    summary_eval_stats(
-        pred3_df, modelNames3, "Task 3 scores",
-        filepath=outDir / "task3_scores.png",
-    )
-
-    plot_group_hist(
-        pred3_df, "Task 3 grouped LER distribution",
-        grouped_by=["groups"],
-        filepath=outDir / "task3_grouped_ler_hist.png",
-    )
-    # plot_group_hist(
-    #     replay3_df, "Task 3 prospective grouped LER distribution",
-    #     filepath=outDir / "task3_prospective_grouped_ler_hist.png",
-    # )
-
-    clashes3_df = get_clashes_df(features3_df, CLASH_FEATURE_NAMES, "Task 3 prospective", path=outDir / "task3_clashes.csv")
-    # No LER data yet, so not all plots will show
-    vis_clashes(
-        clashes3_df, CLASH_FEATURE_NAMES, "Task 3 (prospective) clashes",
-        filepath=outDir / "task3_clashes.png",
-    )
-
+    # for task in [1,2,3]:
+    #     print(f"\n\n-------- Task {task} --------")
+    #     baseData = extract_task_data(root, outDir, task)
+    #
+    #     # Code and LER distributions
+    #     plot_basic_info(outDir, **baseData)
+    #
+    #     # Task-specific results
+    #     if task == 2:
+    #         manifest2 = baseData["manifest"]
+    #
+    #         data2 = np.load(root / "task2" / manifest2["data"])
+    #         pred2 = np.load(root / "task2" / manifest2["predictions"])
+    #
+    #         data2_df = pd.DataFrame({
+    #             "codeId": [str(i) for i in data2["ids"]],
+    #             "n": data2["n"],
+    #             "k": data2["k"],
+    #             "LER": data2["target"],
+    #             "split": data2["split"],
+    #         })
+    #         modelNames2 = ['exactXgboost', 'chainGp', 'chainGpLogStd', 'dpbr64', 'pw2Xgboost', 'rawMaximumFractional']
+    #         pred2_df = pd.DataFrame({k: pred2[k] for k in pred2.keys()})
+    #         pred2_df["codeId"] = pred2_df.ids
+    #         # append LER and split info
+    #         data2_df_ = data2_df.set_index("codeId")
+    #         pred2_df["LER"] = [
+    #             data2_df_.loc[codeId].LER
+    #             for codeId in pred2_df.codeId
+    #         ]
+    #         pred2_df["split"] = [
+    #             data2_df_.loc[codeId].split
+    #             for codeId in pred2_df["codeId"]
+    #         ]
+    #
+    #         plot_group_hist(
+    #             data2_df, "Task2 LER histogram by training split", grouped_by=["split"],
+    #             filepath=outDir / "task2split_ler_hist.png"
+    #         )
+    #         summary_eval_stats(
+    #             pred2_df, modelNames2, "Task 2 combined scores",
+    #             grouping_keys=["group"],
+    #             filepath=outDir / "task2_scores.png",
+    #         )
+    #
+    #     if task == 3:
+    #         manifest3 = baseData["manifest"]
+    #         codeManifest3 = json.loads((Path(root) / "task3" / "codes.json").read_text())
+    #         codes3 = codeManifest3["codes"]
+    #         pools3 = pd.DataFrame(codeManifest3["pools"])
+    #         pools3Dict = {
+    #             str(codeId): pool["pool_id"]
+    #             for pool in codeManifest3["pools"]
+    #             for codeId in pool["code_ids"]
+    #         }
+    #
+    #         # TODO: ids don't match?
+    #         # features3_df['pool'] = [
+    #         #     pools3Dict[codeId] if codeId in pools3Dict else 'undefined'
+    #         #     for codeId in features3_df["codeId"]
+    #         # ]
+    #
+    #         modelNames3 = ["exactXgboost", "chainGpProbabilityBest", "dpbr64TopOne", "sdmix4"]
+    #
+    #         pred3 = np.load(root / "task3" / manifest3["predictions"])
+    #         replayData3 = np.load(root / "task3" / manifest3["predictions"])
+    #         replay3_df = pd.DataFrame({k: replayData3[k] for k in replayData3.keys()})
+    #         prospPools3 = np.load(root / "task3" / manifest3["prospectivePools"])
+    #         pred3_df = pd.DataFrame({k: pred3[k] for k in pred3})
+    #         pred3_df["LER"] = pred3_df["target"]  # alias
+    #
+    #         summary_eval_stats(
+    #             pred3_df, modelNames3, "Task 3 scores",
+    #             filepath=outDir / "task3_scores.png",
+    #         )
+    #
+    #         plot_group_hist(
+    #             pred3_df, "Task 3 grouped LER distribution",
+    #             grouped_by=["groups"],
+    #             filepath=outDir / "task3_grouped_ler_hist.png",
+    #         )
+    #         # plot_group_hist(
+    #         #     features3_df, "Task 3 prospective grouped LER distribution",
+    #         #     grouped_by=["pool"],
+    #         #     filepath=outDir / "task3_prospective_grouped_ler_hist.png",
+    #         # )
+    #
+    #         # # Check for clashes across the entire combined dataset
+    #         # features23_df = pd.concat([features3_df, features2_df], axis=0)
+    #         # clashes23_df = get_clashes_df(features23_df, CLASH_FEATURE_NAMES, "Task 3 + task 2",  path=outDir / "task23_clashes.csv")
+    #         # if len(clashes23_df) != len(clashes3_df):
+    #         #     vis_clashes(
+    #         #         clashes23_df, features23_df, CLASH_FEATURE_NAMES, "Task 2 + 3 clashes",
+    #         #         filepath=outDir / "task23_clashes.png",
+    #         #     )
 
 
 def main() -> None:
@@ -349,14 +468,14 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("results/finalModels/figures"))
     arguments = parser.parse_args()
     arguments.output.mkdir(parents=True, exist_ok=True)
-    functions = {1: plotTask1, 2: plotTask2, 3: plotTask3}
-    for task, function in functions.items():
-        path = arguments.results / f"task{task}.csv"
-        if not path.exists():
-            continue
-        output = arguments.output / f"task{task}.png"
-        function(readRows(path), output)
-        print(f"wrote {output}")
+    # functions = {1: plotTask1, 2: plotTask2, 3: plotTask3}
+    # for task, function in functions.items():
+    #     path = arguments.results / f"task{task}.csv"
+    #     if not path.exists():
+    #         continue
+    #     output = arguments.output / f"task{task}.png"
+    #     function(readRows(path), output)
+    #     print(f"wrote {output}")
 
     plotting(root=Path("./datasets").resolve(), outDir=arguments.output)
 

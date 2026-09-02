@@ -1,5 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
+from tqdm import tqdm
 from typing import Any
 from bbqldpc.datasets.candidates import removeGraphDuplicates, sampleCandidatePool
 from bbqldpc.datasets.storage import saveDataset
@@ -21,7 +22,7 @@ def calculateDatasetFeatures(codes: list[BuiltBbCode]) -> list[FeatureBundle]:
 def evaluateDatasetLer(codes: list[BuiltBbCode], config: DatasetConfig, decoderClass: type[Any] | None = None) -> list[LerResult]:
     if decoderClass is None:
         decoderClass = loadBpLsdDecoder(wheelPath=config.wheelPath)[0]
-    return [evaluateLer(code, config.decoderConfig, wheelPath=config.wheelPath, decoderClass=decoderClass) for code in codes]
+    return [evaluateLer(code, config.decoderConfig, wheelPath=config.wheelPath, decoderClass=decoderClass) for code in tqdm(codes)]
 
 
 def buildDataset(config: DatasetConfig, outputDirectory: Path, graphDeduplicate: bool = True) -> tuple[Path, Path]:
