@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+import argparse
+import csv
+from pathlib import Path
+import sys
+import json
+import pandas as pd
+from collections import Counter
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split, StratifiedGroupKFold, StratifiedKFold, GroupKFold
+
+from bbqldpc.features import featureRegistry, decompDpbrFeatures
+from bbqldpc.datasets.final import loadFinalManifest
+from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
+from bbqldpc import BbCodeSpec, buildBbCode
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+BINS = [0] + [10 ** e for e in range(-6, 2)]
+
+def load_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
+    basePath = root / "codes" / task
+
+    manifest = json.loads((basePath / "codes.json").read_text())
+    codes = manifest["codes"]
+
+    codesDf = pd.DataFrame(codes)
+    codesDf["ell"] = [s[0] for s in codesDf["shape"]]
+    codesDf["m"] = [s[1] for s in codesDf["shape"]]
+    codesDf["n"] = codesDf.ell * codesDf.m * 2
+    codesDf["shape_"] = [str(s) for s in codesDf["shape"]]
+
+    shape_order = [str(shape) for shape in codesDf["shape_"].unique()]
+    codesDf["shape_id"] = [shape_order.index(shape) for shape in codesDf["shape_"]]
+
+    for lerPath in manifest["LER"]:
+        ler_data = json.loads((basePath / lerPath).read_text())
+        per = ler_data["config"]["physicalErrorRate"]
+        codesDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
+        codesDf[f"LER@{per}_binned"] = pd.cut(codesDf[f"LER@{per}"], BINS, labels=BINS[1:])
+        codesDf[f"LER@{per}_binned_"] = codesDf[f"LER@{per}_binned"].to_string()
+
+    return {
+        "task": task,
+        "manifest": manifest,
+        "codes": codes,
+        "df": codesDf,
+    }
+
+
+ALL_SPLITS = {
+    "LER@0.07-shape": ('LER@0.07_binned_', 'shape_id'),
+    "LER@0.03-shape": ('LER@0.03_binned_', 'shape_id'),
+}
+
+def compute_splits(dfSplit):
+    cv = StratifiedGroupKFold(n_splits=5, shuffle=False)
+    for split_name, (strata_key, group_key) in ALL_SPLITS.items():
+        splits = list(
+            cv.split(X=np.arange(len(dfSplit)), y=dfSplit[strata_key],
+                     groups=dfSplit[group_key]))
+        split_label = np.empty(len(dfSplit), dtype=str)
+        for i, split in enumerate(splits):
+            split_label[split[1]] = chr(i + 97)
+
+        dfSplit[split_name] = split_label
+
+        # Extra labelling
+        train_key = f"train_{split_name}"
+        gen_key = f"gen_{split_name}"
+
+        dfSplit[train_key] = [s in 'abc' for s in dfSplit[split_name]]
+
+        # For each group in the train splits, sample 2 entries to be added to a testing split
+        xTestIndices = dfSplit[dfSplit[train_key]].groupby("shape_").sample(2, random_state=467678).index
+        dfSplit[split_name] = np.where(np.isin(dfSplit.index, xTestIndices), "f", dfSplit[split_name])
+
+        # Update train class
+        dfSplit[train_key] = [s in 'abc' for s in dfSplit[split_name]]
+        seen_groups = dfSplit[dfSplit[train_key]].shape_.unique()
+        test_groups = dfSplit[~dfSplit[train_key]].shape_.unique()
+
+        dfSplit[gen_key] = [
+            "0" if isTrain else "W" if shape in seen_groups else "Z"
+            for shape, isTrain in
+            zip(dfSplit.shape_, dfSplit[f"train_{split_name}"])
+        ]
+
+    return dfSplit
+
+
+def build_task_dataset(root: Path, taskNo: int, datasetName: str):
+    saveDir = root / "NEW" / f"task{taskNo}"
+    saveDir.mkdir(parents=True, exist_ok=True)
+
+    data = load_data(root, datasetName)
+    splitDf = compute_splits(data["df"])
+
+    exportCols = [
+        col for col in splitDf.columns
+        if "train_" in col or "gen_" in col or col in ALL_SPLITS or col == "id"
+    ]
+    np.savez_compressed(
+        saveDir / "splits.npz",
+        **{
+            c: splitDf[c].values
+            for c in exportCols
+        },
+        allow_pickle=True,
+    )
+
+    manifest = {
+        "schemaVersion": 3,
+        "task": taskNo,
+        "codes": str(Path("codes") / datasetName / "codes.json"),
+        "splits": "splits.npz",
+        "split_types": list(ALL_SPLITS.keys()),
+    }
+
+    (saveDir / "dataset.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, default=Path("../datasets").resolve())
+    arguments = parser.parse_args()
+
+    root = Path(arguments.output)
+
+    build_task_dataset(root, 2, "sampled")
+    # build_task_dataset(root, 3, "sampled")

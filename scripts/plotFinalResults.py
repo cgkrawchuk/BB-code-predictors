@@ -123,6 +123,16 @@ def compute_split_features(codes: list[dict], loadpath: Path) -> pd.DataFrame:
     return split_features_df
 
 
+def vis_codes(codes: list[dict], savepath: Path) -> None:
+    code_df = pd.DataFrame(codes)
+    code_df['ell'] = [s[0] for s in code_df['shape']]
+    code_df['m'] = [s[1] for s in code_df['shape']]
+    code_df['n'] = code_df.ell * code_df.m * 2
+    ax = code_df.plot.scatter(x='ell', y='m', c='n', cmap='viridis', title="Code shape distribution")
+    ax.grid(True)
+    export_fig(ax.get_figure(), savepath)
+
+
 def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path) -> pd.DataFrame:
     if path.exists():
         clashesDf = pd.read_csv(path)
@@ -229,6 +239,49 @@ def vis_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, featureNames:
     export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts'))
 
 
+def plot_split(df, split_key, strata_key, group_key, ax):
+    """Create a sample plot for indices of a cross-validation object."""
+    cmap_data = plt.cm.Paired
+    cmap_cv = plt.cm.coolwarm
+    lw = 30
+
+    df = df.sort_values(by=[split_key, group_key, strata_key], axis=0).reset_index()
+
+    # Visualize the results
+    ax.scatter(
+        df.index,
+        [0.5] * len(df),
+        c=[(ord(s) - 97) for s in df[split_key]],
+        marker="_",
+        lw=lw,
+        cmap=cmap_cv,
+        vmin=-0,
+        vmax=4,
+    )
+
+    # Plot the data classes and groups at the end
+    ax.scatter(
+        df.index, [1.5] * len(df), c=[float(s) for s in df[strata_key]], marker="_", cmap=cmap_data, lw=lw
+    )
+
+    ax.scatter(
+        df.index, [2.5] * len(df), c=df[group_key], marker="_", cmap=cmap_data, lw=lw
+    )
+
+    # Formatting
+    yticklabels = [f"split: {split_key}", f"strata: {strata_key}", f"group: {group_key}"]
+    ax.set(
+        yticks=np.arange(3) + 0.5,
+        yticklabels=yticklabels,
+        xlabel="Sample index",
+        ylabel="CV iteration",
+        ylim=[3.2, -0.2],
+        # xlim=[0, 100],
+    )
+    ax.set_title("Dataset splits", fontsize=15)
+    return ax
+
+
 def summary_eval_stats(df: pd.DataFrame, modelNames: list[str], title: str, filepath: Path, grouping_keys: str = "group") -> None:
     if len(df) == 0:
         print("No df for", title)
@@ -286,7 +339,6 @@ def summary_eval_stats(df: pd.DataFrame, modelNames: list[str], title: str, file
     return resultsDf
 
 
-
 def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
     basePath = root / "codes" / task
 
@@ -314,7 +366,6 @@ def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
         "clashesDf": clashesDf,
         "featuresDf": featuresDf,
     }
-
 
 
 def extract_task_data(root: Path, outDir: Path, taskNo: int) -> dict[str, pd.DataFrame]:
