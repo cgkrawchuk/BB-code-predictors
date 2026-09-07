@@ -68,6 +68,15 @@ def plotTask3(rows: list[dict[str, str]], output: Path) -> None:
     plt.savefig(output, dpi=160)
     plt.close()
 
+
+# Should match trainModel.py
+TASK2_FOLDS = {
+    # name: (train, validation, test)
+    "B": (("a",), "b", ("e", "f")),
+    "C": (("a", "b"), "c", ("e", "f")),
+    "D": (("a", "b", "c"), "d", ("e", "f")),
+}
+
 EXACT_FEATURE_NAMES = ["scalar", "tanner", "power"]
 XSUMMARY_FEATURE_NAMES = ["XTokenDist", "XTokenCov"]
 DPBR_FEATURE_NAMES = ["powerA", "powerB", "minAB", "maxAB", "Hx", "Hz"]
@@ -79,9 +88,9 @@ CLASH_FEATURE_NAMES = [
     "pw2", "expansion18"
 ]
 CACLUCALTE_FEATURES = [
-    "scalar", "tanner", "power", # Exact
-    "XTokenDist", "XTokenCov", # Cross Summary
-    "dpbr", "pw2", "expansion18"
+    "scalar", "tanner", "power", "exact", # Exact
+    "XTokenDist", "XTokenCov", "crossSummary", # Cross Summary
+    "dpbr", "pw2", "expansion18", "chain"
 ]
 
 def export_fig(fig, filepath):
@@ -94,12 +103,13 @@ def export_fig(fig, filepath):
 def compute_split_features(codes: list[dict], loadpath: Path) -> pd.DataFrame:
     if loadpath.exists():
         featuresDf = np.load(loadpath, allow_pickle=True)
-        featuresDf = pd.DataFrame({k: featuresDf[k] for k in featuresDf.keys()})
+        featuresDf = pd.DataFrame({k: featuresDf[k].tolist() for k in featuresDf.keys()})
         featuresDf.codeId = [
             str(i) for i in featuresDf.codeId
         ]
         return featuresDf
 
+    print ("Extracting split features...")
     builtCodes = [buildBbCode(BbCodeSpec.fromDict(code)) for code in codes]
 
     split_features =  [
@@ -117,9 +127,10 @@ def compute_split_features(codes: list[dict], loadpath: Path) -> pd.DataFrame:
 
     np.savez_compressed(
         loadpath,
-        **{c: split_features_df[c].values for c in split_features_df.columns},
+        **{c: np.stack(split_features_df[c].values) for c in split_features_df.columns},
         allow_pickle=True,
     )
+    print("saved features", loadpath)
     return split_features_df
 
 
@@ -138,6 +149,7 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
         clashesDf = pd.read_csv(path)
         print("loaded clashes", clashesDf.keys())
     else:
+        print("Computing clashes...")
         LER_keys = [k for k in allFeaturesDf.keys() if 'LER' in k]
         clashes = [
             {
@@ -163,6 +175,7 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
 
         clashesDf["clash_weight"] = np.sum([clashesDf[k] for k in featureNames], axis=0)
         clashesDf.to_csv(path, index=False)
+        print("saved clashes", path)
 
     print(f"\nClashes summary ({desc})")
     print("Proportion")
@@ -282,53 +295,100 @@ def plot_split(df, split_key, strata_key, group_key, ax):
     return ax
 
 
-def summary_eval_stats(df: pd.DataFrame, modelNames: list[str], title: str, filepath: Path, grouping_keys: str = "group") -> None:
-    if len(df) == 0:
+def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, filepath: Path, grouping_keys: list[str] = ["fold", "split", "model"]) -> None:
+    if len(predDf) == 0:
         print("No df for", title)
         return
 
     results = []
-    for model in modelNames:
-        results.append({
-            **bestSelectionMetrics(
-                df["LER"],
-                df[model],
-                df["groups"],
-            ),
-            "model": model,
-            "meanWithinGroupSpearman": meanWithinGroupSpearman(
-                df["LER"],
-                df[model],
-                df["groups"],
-            ),
-        })
-    resultsDf = pd.DataFrame(results).drop(columns=["fullRegret", "fullSureness", "fullCorrectHit"])
-    resultsDf = resultsDf.set_index(["model"])
+    SEGMENT_NAMES = ["train", "valid", "test_e", "test_f"]
 
-    group_order = df["groups"].tolist()
+    # TODO fold e and f need different types of eval
+    for fold in predDf.foldName.unique():
+        for split in predDf.splitName.unique():
+            # Train/val/test splits
+            df = predDf[(predDf.splitName == split) & (predDf.foldName == fold)]
+
+            trainSplits, validSplit, testSplits = TASK2_FOLDS[fold]
+            train = np.isin(df.split, trainSplits)
+            valid = df.split == validSplit
+            test_e = df.split == "e"
+            # For the f test split, also append the other seen pool members.
+            f_groups = set(df[df.split == 'f'].group.unique())
+            print("fgroups", f_groups)
+            test_f = np.isin(df.split, trainSplits + ("f", ))
+            # assert f_groups == df[test_f].group.unique()
+
+            for model in modelNames:
+                if model not in df:
+                    continue
+                entry = {
+                    "model": model,
+                    "split": split,
+                    "fold": fold,
+                }
+                for segment, indices in zip(SEGMENT_NAMES, [train, valid, test_e, test_f]):
+                    print(segment, indices, df[indices])
+                    extras = {
+                        **bestSelectionMetrics(
+                            df[indices]["target"],
+                            df[indices][model],
+                            df[indices]["group"],
+                        ),
+                        "meanWithinGroupSpearman": meanWithinGroupSpearman(
+                            df[indices]["target"],
+                            df[indices][model],
+                            df[indices]["group"],
+                        ),
+                    }
+                    extras["bestHitsPercent"] = extras["bestHits"] / extras["groups"] if extras["groups"] != 0 else 0
+                    entry.update({f"{k}_{segment}": v for k, v in extras.items()})
+                results.append(entry)
+
+    resultsDf = pd.DataFrame(results).drop(columns=[f"{k}_{s}" for s in SEGMENT_NAMES for k in ["fullRegret", "fullSureness", "fullCorrectHit"]])
+    resultsDf = resultsDf.set_index(["fold", "split", "model"])
+
+    group_order = predDf["group"].tolist()
 
     fullResultsDf = pd.DataFrame([
         {
             "groupIndex": i,
             "group": group_order[i],
             "model": result["model"],
+            "split": result["split"],
+            "fold": result["fold"],
+            "segment": segment,
             "regret": regret,
             "sureness": sureness,
             "correct": hit,
         }
         for result in results
+        for segment in SEGMENT_NAMES
         for i, (regret, sureness, hit) in enumerate(zip(
-            result["fullRegret"],
-            result["fullSureness"],
-            result["fullCorrectHit"],
+            result[f"fullRegret_{segment}"],
+            result[f"fullSureness_{segment}"],
+            result[f"fullCorrectHit_{segment}"],
         ))
     ])
 
-    fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(10, 5))
-    fullResultsDf.boxplot(by=grouping_keys, column="regret", rot=90, ax=ax0)
+    fig, (ax0, ax1, ax2, ax3) = plt.subplots(1, 4, figsize=(20, 7))
+    fullResultsDf[fullResultsDf.segment == "test_e"].boxplot(by=grouping_keys, column="regret", rot=90, ax=ax0)
     ax0.set_title("Regret")
-    fullResultsDf[fullResultsDf.correct].boxplot(by=grouping_keys, column="sureness", rot=90, ax=ax1)
+    fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=90, ax=ax1)
     ax1.set_title("Sureness when correct")
+
+    resultsDf.loc[:, [
+        f"{k}_{segment}"
+        for segment in SEGMENT_NAMES
+        for k in ["bestHitsPercent"]
+    ]].plot.bar(ax=ax2, title="Best hits")
+
+    resultsDf.loc[:, [
+        f"{k}_{segment}"
+        for segment in SEGMENT_NAMES
+        for k in ["meanWithinGroupSpearman"]
+    ]].plot.bar(ax=ax3, title="Within group correlation")
+
 
     fig.suptitle(title)
     export_fig(fig, filepath)
@@ -365,6 +425,52 @@ def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
         "codes": codes,
         "clashesDf": clashesDf,
         "featuresDf": featuresDf,
+    }
+
+
+def extract_predictions(root: Path, modelPath: Path, task: int):
+    taskDirectory = root / f"NEW/task{task}"
+    manifest = json.load(open(taskDirectory / "dataset.json"))
+    codes = json.load(open(root / manifest["codes"]))["codes"]
+    splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
+    splitDf = pd.DataFrame({k: splits[k] for k in splits.keys()})
+
+    print(splitDf)
+
+    dfs = []
+    for foldPath in (modelPath / f"task{task}").iterdir():
+        if not foldPath.is_dir():
+            continue
+
+        foldName = foldPath.name.split("fold")[-1]
+        for splitPath in foldPath.iterdir():
+            if not splitPath.is_dir():
+                continue
+
+            splitName = splitPath.name.split("split")[-1]
+            modelCard = json.loads((splitPath / "MODEL_CARD.json").read_text())
+            predictions = np.load(splitPath / "predictions.npz", allow_pickle=False)
+
+            df = pd.DataFrame({k: predictions[k] for k in predictions.keys()})
+            df["splitName"] = splitName
+            df["foldName"] = foldName
+
+            # Correlate with splits
+            df["codeId"] = splits["id"]
+            df["group"] = [
+                f"{code['shape'][0]}x{code['shape'][1]}"
+                for code in codes
+            ]
+            df["split"] = splitDf[splitName]
+            df["target"] = splitDf[f"target_{splitName}"]
+            dfs.append(df)
+
+    predDf = pd.concat(dfs)
+    return {
+        "task": task,
+        "manifest": manifest,
+        "predDf": predDf,
+        "splitDf": splitDf,
     }
 
 
@@ -408,13 +514,24 @@ def plot_basic_info(outDir: Path, task: int, clashesDf: pd.DataFrame, featuresDf
     )
 
 
-def plotting(root: Path, outDir: Path):
-    for task in ["adversarial", "sampled"]:
-        print(f"\n\n-------- Task {task} --------")
-        baseData = extract_code_data(root, task)
+def plotting(root: Path, modelPath: Path, outDir: Path):
+    # for task in ["adversarial", "sampled"]:
+    #     print(f"\n\n-------- Task {task} --------")
+    #     baseData = extract_code_data(root, task)
+    #
+    #     # Code and LER distributions
+    #     plot_basic_info(outDir, **baseData)
 
-        # Code and LER distributions
-        plot_basic_info(outDir, **baseData)
+    # Acc
+    for task in [2]:
+        predData = extract_predictions(root, modelPath, task)
+        summary_eval_stats(
+            predData["predDf"],
+            ["exactXgboost", "pw2Xgboost", "chainGp", "dpbr"],
+            f"Task {task} combined scores",
+            # grouping_keys=["group"],
+            filepath=outDir / f"task{task}_scores.png",
+        )
 
     # for task in [1,2,3]:
     #     print(f"\n\n-------- Task {task} --------")
@@ -528,7 +645,7 @@ def main() -> None:
     #     function(readRows(path), output)
     #     print(f"wrote {output}")
 
-    plotting(root=Path("./datasets").resolve(), outDir=arguments.output)
+    plotting(root=Path("./datasets").resolve(), modelPath=Path('./models/NEW'), outDir=arguments.output)
 
 if __name__ == "__main__":
     main()

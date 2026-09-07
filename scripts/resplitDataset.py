@@ -11,6 +11,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.model_selection import train_test_split, StratifiedGroupKFold, StratifiedKFold, GroupKFold
 
+from bbqldpc.pathway import PathwayCounts
 from bbqldpc.features import featureRegistry, decompDpbrFeatures
 from bbqldpc.datasets.final import loadFinalManifest
 from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
@@ -20,6 +21,18 @@ from bbqldpc import BbCodeSpec, buildBbCode
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 BINS = [0] + [10 ** e for e in range(-6, 2)]
+
+
+def pathwayCounts(values: np.lib.npyio.NpzFile, indices: np.ndarray, budget: int = 64) -> list[PathwayCounts]:
+    records = []
+    for index in indices:
+        fallback = int(values["fallback"][index, :budget].sum())
+        post = int(values["post"][index, :budget].sum())
+        bp = int(values["bp"][index, :budget].sum())
+        records.append(PathwayCounts(budget, fallback, post, bp))
+    return records
+
+
 
 def load_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
     basePath = root / "codes" / task
@@ -52,16 +65,16 @@ def load_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
 
 
 ALL_SPLITS = {
-    "LER@0.07-shape": ('LER@0.07_binned_', 'shape_id'),
-    "LER@0.03-shape": ('LER@0.03_binned_', 'shape_id'),
+    # name: (strata, group, target)
+    "LER@0.07-shape": ('LER@0.07_binned_', 'shape_id', "LER@0.07"),
+    "LER@0.03-shape": ('LER@0.03_binned_', 'shape_id', "LER@0.03"),
 }
 
 def compute_splits(dfSplit):
     cv = StratifiedGroupKFold(n_splits=5, shuffle=False)
-    for split_name, (strata_key, group_key) in ALL_SPLITS.items():
+    for split_name, (strata_key, group_key, target_key) in ALL_SPLITS.items():
         splits = list(
-            cv.split(X=np.arange(len(dfSplit)), y=dfSplit[strata_key],
-                     groups=dfSplit[group_key]))
+            cv.split(X=np.arange(len(dfSplit)), y=dfSplit[strata_key], groups=dfSplit[group_key]))
         split_label = np.empty(len(dfSplit), dtype=str)
         for i, split in enumerate(splits):
             split_label[split[1]] = chr(i + 97)
@@ -72,6 +85,7 @@ def compute_splits(dfSplit):
         train_key = f"train_{split_name}"
         gen_key = f"gen_{split_name}"
 
+        dfSplit[f"target_{split_name}"] = dfSplit[target_key]
         dfSplit[train_key] = [s in 'abc' for s in dfSplit[split_name]]
 
         # For each group in the train splits, sample 2 entries to be added to a testing split
@@ -101,12 +115,16 @@ def build_task_dataset(root: Path, taskNo: int, datasetName: str):
 
     exportCols = [
         col for col in splitDf.columns
-        if "train_" in col or "gen_" in col or col in ALL_SPLITS or col == "id"
+        if "train_" in col
+           or "gen_" in col
+           or "target_" in col
+           or col in ALL_SPLITS
+           or col == "id"
     ]
     np.savez_compressed(
         saveDir / "splits.npz",
         **{
-            c: splitDf[c].values
+            c: np.stack(splitDf[c].values)
             for c in exportCols
         },
         allow_pickle=True,
@@ -116,6 +134,7 @@ def build_task_dataset(root: Path, taskNo: int, datasetName: str):
         "schemaVersion": 3,
         "task": taskNo,
         "codes": str(Path("codes") / datasetName / "codes.json"),
+        "data": str(Path("codes") / datasetName / data["manifest"]["splitFeatures"]),
         "splits": "splits.npz",
         "split_types": list(ALL_SPLITS.keys()),
     }

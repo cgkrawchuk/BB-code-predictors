@@ -84,15 +84,25 @@ def updatePathwayPriors(priors: PathwayPriors, counts: PathwayCounts, concentrat
 class DpbrPredictor:
     modelNames = ("fallback", "failureAfterFallback", "failureBpConverged", "ler")
 
-    def __init__(self, models: dict[str, BasePredictor | Any], concentration: float = 64.0) -> None:
+    def __init__(self, models: dict[str, BasePredictor | Any], concentration: float = 64.0, trainFeatures: str = "exact") -> None:
         missing = [name for name in self.modelNames if name not in models]
         if missing:
             raise ValueError(f"missing DPBR pathway models: {missing}")
         self.models = models
         self.concentration = float(concentration)
+        self.trainFeatures = trainFeatures
+
+
+    @classmethod
+    def loadWithCard(cls, modelDirectory: Path, concentration: float | None = None) -> tuple["DpbrPredictor", dict]:
+        return cls._load(modelDirectory, concentration)
 
     @classmethod
     def load(cls, modelDirectory: Path, concentration: float | None = None) -> "DpbrPredictor":
+        return cls._load(modelDirectory, concentration)[0]
+
+    @classmethod
+    def _load(cls, modelDirectory: Path, concentration: float | None = None) -> tuple["DpbrPredictor", dict]:
         modelDirectory = Path(modelDirectory)
         cardPath = modelDirectory / "MODEL_CARD.json"
         card: dict[str, Any] = {}
@@ -107,7 +117,11 @@ class DpbrPredictor:
         }
         models = {name: joblib.load(modelDirectory / fileName) for name, fileName in fileNames.items()}
         defaultConcentration = float(card.get("recommended", {}).get("prior_concentration", 64.0))
-        return cls(models, concentration=defaultConcentration if concentration is None else concentration)
+        return cls(
+            models,
+            concentration=defaultConcentration if concentration is None else concentration,
+            trainFeatures=card.get("trainFeatures", "exact"),
+        ), card
 
     def predictPriors(self, featureMatrix: np.ndarray) -> list[PathwayPriors]:
         featureMatrix = np.asarray(featureMatrix, dtype=float)

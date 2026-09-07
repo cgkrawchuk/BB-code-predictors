@@ -10,6 +10,41 @@ from bbqldpc import BbCodeSpec, buildBbCode, DatasetConfig, DecoderConfig
 
 
 
+def saveDpbrFeatures(lerResults, savepath):
+    features = {
+        k: np.stack([r.arrays[k] for r in lerResults])
+        for k in lerResults[0].arrays.keys()
+    }
+    summaryFeatures = {
+        k: np.stack(r[k] for r in lerResults)
+        for k in [
+            "failures",
+            "trials",
+            "ler",
+            "fallbackCount",
+            "failureAfterFallbackCount",
+            "failureBpConvergedCount",
+            "syndromeInconsistencies"
+        ]
+    }
+    features.update({
+        "f": summaryFeatures["fallbackCount"] / summaryFeatures["trials"],
+        "q": summaryFeatures["failureAfterFallbackCount"] / summaryFeatures["fallbackCount"],
+        "b": summaryFeatures["failureBpConvergedCount"] / (summaryFeatures["trials"] - summaryFeatures["fallbackCount"]),
+        "ler": summaryFeatures["ler"],
+    })
+
+    for counts in [16, 64]:
+        features.update({
+            f"fallback{counts}": features["fallbackAny"][:, :counts].sum(axis=1),
+            f"faf{counts}": features["failureAfterFallback"][:, :counts].sum(axis=1),
+            f"bp{counts}": features["failureBpConverged"][:, :counts].sum(axis=1),
+        })
+
+    np.savez_compressed(savepath, **features)
+    return features
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("config")
@@ -46,6 +81,8 @@ def main() -> None:
             "graph_id": [code.codeId for code in codes],
             "config": asdict(decoderConfig),
         }, f, indent=4, sort_keys=True)
+
+    saveDpbrFeatures(lerResults, Path(arguments.output) / f'LER_{decoderConfig.digest()}.npx')
     print(savePath)
 
 
@@ -56,3 +93,6 @@ if __name__ == "__main__":
 # uv run scripts/getLERforDataset.py examples/LERconf.json --output datasets/task3 --codepath datasets/task3/codes.json
 # uv run scripts/getLERforDataset.py examples/LERconf.json --output datasets/task2 --codepath datasets/task2/dataset.json
 # uv run scripts/getLERforDataset.py examples/LERconf.json --output datasets/task1 --codepath datasets/task1/dataset.json
+
+
+# uv run scripts/getLERforDataset.py examples/LERconf.json --output datasets/codes/sampled --codepath datasets/codes/sampled/codes.json

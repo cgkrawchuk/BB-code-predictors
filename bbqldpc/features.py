@@ -3,6 +3,7 @@ import math
 from collections.abc import Callable, Iterable
 import numpy as np
 
+from bbqldpc.chain import extractThreeViewChainFeatures
 from bbqldpc.fourier import extractCrossTokens, invariantPowerMultiset
 from bbqldpc.groups import invariantFactors
 from bbqldpc.tanner import countShortCycles, fastTannerSpectrum
@@ -186,6 +187,7 @@ featureRegistry.register("crossSummary", extractCrossSummaryFeatures)
 featureRegistry.register("crossTokens", lambda code: extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport))
 featureRegistry.register("pw2", extractPw2Features)
 featureRegistry.register("expansion18", extractExpansion18Features)
+featureRegistry.register("chain", extractThreeViewChainFeatures)
 
 
 def buildFeatureBundles(codes: Iterable[BuiltBbCode]) -> list[FeatureBundle]:
