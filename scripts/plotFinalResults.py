@@ -315,9 +315,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             test_e = df.split == "e"
             # For the f test split, also append the other seen pool members.
             f_groups = set(df[df.split == 'f'].group.unique())
-            print("fgroups", f_groups)
             test_f = np.isin(df.split, trainSplits + ("f", ))
-            # assert f_groups == df[test_f].group.unique()
 
             for model in modelNames:
                 if model not in df:
@@ -371,23 +369,25 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
         ))
     ])
 
-    fig, (ax0, ax1, ax2, ax3) = plt.subplots(1, 4, figsize=(20, 7))
-    fullResultsDf[fullResultsDf.segment == "test_e"].boxplot(by=grouping_keys, column="regret", rot=90, ax=ax0)
+    # Restrict display folds
+    restrictFold = 'D'
+    fig, ((ax0, ax1), (ax2, ax3)) = plt.subplots(2, 2, figsize=(15, 10))
+    fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold)].boxplot(by=grouping_keys, column="regret", rot=0, ax=ax0, vert=False)
     ax0.set_title("Regret")
-    fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=90, ax=ax1)
+    fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
     ax1.set_title("Sureness when correct")
 
-    resultsDf.loc[:, [
+    resultsDf.loc[(restrictFold, ), [
         f"{k}_{segment}"
         for segment in SEGMENT_NAMES
         for k in ["bestHitsPercent"]
-    ]].plot.bar(ax=ax2, title="Best hits")
+    ]].plot.barh(ax=ax2, title=f"Best hits (fold {restrictFold})")
 
-    resultsDf.loc[:, [
+    resultsDf.loc[(restrictFold, ), [
         f"{k}_{segment}"
         for segment in SEGMENT_NAMES
         for k in ["meanWithinGroupSpearman"]
-    ]].plot.bar(ax=ax3, title="Within group correlation")
+    ]].plot.barh(ax=ax3, title=f"Within group correlation (fold {restrictFold})")
 
 
     fig.suptitle(title)
@@ -523,11 +523,16 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
     #     plot_basic_info(outDir, **baseData)
 
     # Acc
-    for task in [2]:
+    for task in [2, 3]:
+        model_names = {
+            2: ["exactXgboost", "pw2Xgboost", "chainGp", "dpbr0", "dpbr64"],
+            3: ["sdmix4", "chainGpProbabilityBest"],
+        }
+
         predData = extract_predictions(root, modelPath, task)
         summary_eval_stats(
             predData["predDf"],
-            ["exactXgboost", "pw2Xgboost", "chainGp", "dpbr"],
+            model_names[task],
             f"Task {task} combined scores",
             # grouping_keys=["group"],
             filepath=outDir / f"task{task}_scores.png",
@@ -649,3 +654,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# python scripts/plotFinalResults.py

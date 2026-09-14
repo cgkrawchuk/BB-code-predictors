@@ -1,6 +1,7 @@
 from __future__ import annotations
 import math
 
+from collections import Counter
 import numpy as np
 from scipy.stats import rankdata, spearmanr
 from bbqldpc.groups import invariantFactors
@@ -26,9 +27,15 @@ def withinGroupRankTarget(target: np.ndarray, groups: np.ndarray) -> np.ndarray:
     output = np.zeros(len(target), dtype=float)
     for group in sorted(set(groups.tolist())):
         indices = np.flatnonzero(groups == group)
-        ranks = rankdata(target[indices], method="average") - 1.0
+        ranks = rankdata(target[groups == group], method="average") - 1.0
         output[indices] = 0.0 if len(indices) == 1 else ranks / (len(indices) - 1.0)
     return output
+
+def withinGroupTopRelevance(rankings: np.ndarray, groups: np.ndarray, n: int = 3) -> np.ndarray:
+    groupCounts = Counter(groups)
+    relevance = (1 - rankings) * [groupCounts[g] for g in groups]
+    relevance = n + relevance.clip(0, -n)
+    return relevance
 
 
 def pairDirectionAccuracy(target: np.ndarray, prediction: np.ndarray, pairs: list[tuple[int, int]], practicalMargin: float = 0.005) -> float | None:

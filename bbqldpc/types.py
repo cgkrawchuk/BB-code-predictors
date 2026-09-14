@@ -103,7 +103,20 @@ class LerResult:
     arrays: dict[str, np.ndarray] | None = None
 
     def toDict(self) -> dict[str, Any]:
-        return {"failures": self.failures, "trials": self.trials, "ler": self.ler, "fallbackCount": self.fallbackCount, "failureAfterFallbackCount": self.failureAfterFallbackCount, "failureBpConvergedCount": self.failureBpConvergedCount, "syndromeInconsistencies": self.syndromeInconsistencies, "policyResults": self.policyResults}
+        return {
+            "failures": self.failures,
+            "trials": self.trials,
+            "ler": self.ler,
+            "fallbackCount": self.fallbackCount,
+            "failureAfterFallbackCount": self.failureAfterFallbackCount,
+            "failureBpConvergedCount": self.failureBpConvergedCount,
+            "syndromeInconsistencies": self.syndromeInconsistencies,
+            "policyResults": self.policyResults,
+            "arrays": {
+                k: v.tolist()
+                for k, v in self.arrays.items()
+            },
+        }
 
 
 @dataclass(frozen=True)

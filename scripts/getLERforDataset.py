@@ -6,17 +6,22 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 from bbqldpc.datasets.builder import buildDataset, evaluateDatasetLer, saveDataset
-from bbqldpc import BbCodeSpec, buildBbCode, DatasetConfig, DecoderConfig
+from bbqldpc import BbCodeSpec, buildBbCode, DatasetConfig, DecoderConfig, LerResult
 
 
-
-def saveDpbrFeatures(lerResults, savepath):
-    features = {
-        k: np.stack([r.arrays[k] for r in lerResults])
-        for k in lerResults[0].arrays.keys()
-    }
+def saveDpbrFeatures(lerResults: list[dict] | list[LerResult], savepath: Path):
+    if isinstance(lerResults[0], LerResult):
+        features = {
+            k: np.stack([r.arrays[k] for r in lerResults])
+            for k in lerResults[0].arrays.keys()
+        }
+    else:
+        features = {
+            k: np.stack([["rarrays"][k] for r in lerResults])
+            for k in lerResults[0]["arrays"].keys()
+        }
     summaryFeatures = {
-        k: np.stack(r[k] for r in lerResults)
+        k: np.stack([r[k] for r in lerResults])
         for k in [
             "failures",
             "trials",
@@ -35,10 +40,17 @@ def saveDpbrFeatures(lerResults, savepath):
     })
 
     for counts in [16, 64]:
+        # Axis order is code, policy, trial.
+        # Counts taken across policies.
+        nCodes, nPolicies, nSamples = features["fallbackAny"].shape
+
+        def _extractCounts(a):
+            return a[:, :, :int(np.ceil(counts / nPolicies))].reshape(nCodes, -1)[:, :counts].sum(axis=1)
+
         features.update({
-            f"fallback{counts}": features["fallbackAny"][:, :counts].sum(axis=1),
-            f"faf{counts}": features["failureAfterFallback"][:, :counts].sum(axis=1),
-            f"bp{counts}": features["failureBpConverged"][:, :counts].sum(axis=1),
+            f"fallback{counts}": _extractCounts(features["fallbackAny"]),
+            f"faf{counts}": _extractCounts(features["failureAfterFallback"]),
+            f"bp{counts}": _extractCounts(features["failureBpConverged"]),
         })
 
     np.savez_compressed(savepath, **features)
@@ -82,7 +94,7 @@ def main() -> None:
             "config": asdict(decoderConfig),
         }, f, indent=4, sort_keys=True)
 
-    saveDpbrFeatures(lerResults, Path(arguments.output) / f'LER_{decoderConfig.digest()}.npx')
+    saveDpbrFeatures(lerResults, Path(arguments.output) / f'LER_{decoderConfig.digest()}.npz')
     print(savePath)
 
 

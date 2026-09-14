@@ -16,7 +16,16 @@ def main() -> None:
     raw = json.loads(Path(arguments.config).read_text())
     decoderRaw = raw.get("decoder", {})
     decoderConfig = DecoderConfig(**decoderRaw)
-    config = DatasetConfig(tuple(tuple(map(int, shape)) for shape in raw["shapes"]), int(raw["candidatesPerShape"]), int(raw.get("supportWeight", 3)), tuple(map(int, raw.get("allowedK", [4, 8, 12, 16]))), int(raw.get("seed", 20260814)), bool(raw.get("includeLer", False)), decoderConfig, Path(arguments.wheel) if arguments.wheel else None)
+    config = DatasetConfig(
+        tuple(tuple(map(int, shape)) for shape in raw["shapes"]),
+        int(raw["candidatesPerShape"]),
+        int(raw.get("supportWeight", 3)),
+        tuple(map(int, raw.get("allowedK", [4, 8, 12, 16]))),
+        int(raw.get("seed", 20260814)),
+        bool(raw.get("includeLer", False)),
+        decoderConfig,
+        Path(arguments.wheel) if arguments.wheel else None
+    )
     manifestPath, featurePath = buildDataset(config, Path(arguments.output))
     print(manifestPath)
     print(featurePath)

@@ -16,7 +16,8 @@ from bbqldpc.pathway import DpbrPredictor, PathwayCounts
 from bbqldpc.selection import winnerProbabilities
 
 
-TASK2_FOLDS = ("C", "D", "E")
+TASK2_FOLDS = ("B", "C", "D")
+TASK3_FOLDS = ("D")
 TASK3_CHAIN_DRAWS = 20000
 TASK3_CHAIN_SEED = 20260818
 
@@ -27,49 +28,57 @@ def maximumDifference(left: np.ndarray, right: np.ndarray) -> float:
 
 def pathwayCounts(values: np.lib.npyio.NpzFile, indices: np.ndarray, budget: int = 64) -> list[PathwayCounts]:
     records = []
-    for index in indices:
-        fallback = int(values["fallback"][index, :budget].sum())
-        post = int(values["post"][index, :budget].sum())
-        bp = int(values["bp"][index, :budget].sum())
-        records.append(PathwayCounts(budget, fallback, post, bp))
+    fallback = values[f"fallback{budget}"][indices]
+    print(values[f"fallbackAny"].shape)
+    print(values[f"fallback{budget}"].shape)
+    post = values[f"faf{budget}"][indices]
+    bp = values[f"bp{budget}"][indices]
+    for i in indices:
+        records.append(PathwayCounts(budget, int(fallback[i]), int(post[i]), int(bp[i])))
     return records
 
 
-def predictTask2(datasetDirectory: Path, modelDirectory: Path) -> dict[str, np.ndarray]:
-    values = np.load(datasetDirectory / "data.npz", allow_pickle=False)
-    frozen = np.load(datasetDirectory / "predictions.npz", allow_pickle=False)
-    sourceById = {identifier: index for index, identifier in enumerate(values["ids"].astype(str))}
-    sourceIndices = np.asarray([sourceById[identifier] for identifier in frozen["ids"].astype(str)], dtype=np.int32)
-    sourceSplits = values["split"][sourceIndices].astype(str)
-    predictions = {
-        "exactXgboost": np.empty(len(sourceIndices), dtype=float),
-        "pw2Xgboost": np.empty(len(sourceIndices), dtype=float),
-        "chainGp": np.empty(len(sourceIndices), dtype=float),
-        "chainGpLogStd": np.empty(len(sourceIndices), dtype=float),
-        "dpbr64": np.empty(len(sourceIndices), dtype=float),
-    }
+def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: Path) -> dict[str, np.ndarray]:
+    manifest = json.load(open(taskDirectory / "dataset.json"))
+    data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
+    # splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
+
     for fold in TASK2_FOLDS:
-        outputIndices = np.flatnonzero(sourceSplits == fold)
-        inputIndices = sourceIndices[outputIndices]
-        foldDirectory = modelDirectory / f"fold{fold}"
+        # trainSplits, validationSplit, testSplits = TASK2_FOLDS[fold]
+        # train = np.flatnonzero(np.isin(splits[splitName], trainSplits))
+        # valid = np.flatnonzero(splits[splitName] == validationSplit)
+        # test = np.flatnonzero(np.isin(splits[splitName], testSplits))
 
-        exactModel = joblib.load(foldDirectory / "exactXgboost.joblib")
-        predictions["exactXgboost"][outputIndices] = np.exp(exactModel.predict(values["exact"][inputIndices]))
+        baseFoldDirectory = modelDirectory / f"fold{fold}"
+        for foldDirectory in baseFoldDirectory.iterdir():
+            if not foldDirectory.is_dir():
+                continue
+            predictions = {}
 
-        pw2Model = joblib.load(foldDirectory / "pw2Xgboost.joblib")
-        predictions["pw2Xgboost"][outputIndices] = np.exp(pw2Model.predict(values["pw2"][inputIndices]))
+            exactModel = joblib.load(foldDirectory / "exactXgboost.joblib")
+            predictions["exactXgboost"] = np.exp(exactModel.predict(data["exact"]))
 
-        chainState = joblib.load(foldDirectory / "chainGp.joblib")
-        chainInput = np.asarray(values["chain"][inputIndices], dtype=np.float32)
-        compressed = chainState["pca"].transform(chainState["scaler"].transform(chainInput))
-        residual, standardDeviation = chainState["gp"].predict(compressed, return_std=True)
-        mean = chainState["linear_mean"].predict(compressed) + residual
-        predictions["chainGp"][outputIndices] = np.exp(mean)
-        predictions["chainGpLogStd"][outputIndices] = standardDeviation
+            pw2Model = joblib.load(foldDirectory / "pw2Xgboost.joblib")
+            predictions["pw2Xgboost"] = np.exp(pw2Model.predict(data["pw2"]))
 
-        dpbr = DpbrPredictor.load(foldDirectory / "dpbr", concentration=64.0)
-        priors = dpbr.predictPriors(values["exact"][inputIndices])
-        predictions["dpbr64"][outputIndices] = dpbr.update(priors, pathwayCounts(values, inputIndices, 64))
+            chainState = joblib.load(foldDirectory / "chainGp.joblib")
+            chainInput = np.asarray(data["chain"], dtype=np.float32)
+            compressed = chainState["pca"].transform(chainState["scaler"].transform(chainInput))
+            residual, standardDeviation = chainState["gp"].predict(compressed, return_std=True)
+            mean = chainState["linear_mean"].predict(compressed) + residual
+            predictions["chainGp"] = np.exp(mean)
+            predictions["chainGpLogStd"] = standardDeviation
+
+            dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / "dpbr", concentration=64.0)
+            dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
+            priors = dpbr.predictPriors(data["exact"])
+            predictions["dpbr0"] = np.array([p.ler for p in priors])
+            predictions["dpbr16"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 16))
+            predictions["dpbr64"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 64))
+
+            np.savez_compressed(foldDirectory / "predictions.npz", **predictions, allow_pickle=False)
+            print("saved", foldDirectory / "predictions.npz")
+
     return predictions
 
 
@@ -86,12 +95,11 @@ def predictSdMix(bundle: dict, exact: np.ndarray, expansion: np.ndarray, groups:
     return 0.5 * (exactProbability + expansionProbability)
 
 
-def task3ChainProbabilityBest(state: dict, features: np.ndarray, groups: np.ndarray, sourceIndex: np.ndarray) -> np.ndarray:
+def task3ChainProbabilityBest(state: dict, features: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    # todo: I don't get why we are reshufflling the indices here?
     count = len(features)
-    sourceFeatures = np.empty_like(np.asarray(features, dtype=float))
-    sourceGroups = np.empty(count, dtype=np.asarray(groups).dtype)
-    sourceFeatures[sourceIndex] = np.asarray(features, dtype=float)
-    sourceGroups[sourceIndex] = np.asarray(groups)
+    sourceFeatures = np.asarray(features, dtype=float)
+    sourceGroups = np.asarray(groups)
     standard = state["scaler"].transform(sourceFeatures)
     probability = np.zeros(count, dtype=float)
     random = np.random.default_rng(TASK3_CHAIN_SEED)
@@ -102,27 +110,45 @@ def task3ChainProbabilityBest(state: dict, features: np.ndarray, groups: np.ndar
         draws = random.multivariate_normal(mean, covariance, size=TASK3_CHAIN_DRAWS, check_valid="ignore")
         winners = np.argmin(draws, axis=1)
         probability[indices] = np.bincount(winners, minlength=len(indices)) / float(TASK3_CHAIN_DRAWS)
-    return probability[sourceIndex]
+    return probability
 
 
-def predictTask3Replay(datasetDirectory: Path, modelDirectory: Path) -> dict[str, np.ndarray]:
-    values = np.load(datasetDirectory / "replayData.npz", allow_pickle=False)
-    groups = values["groups"].astype(str)
+def predictTask3(datasetDirectory: Path, taskDirectory: Path, modelDirectory: Path) -> dict[str, np.ndarray]:
+    manifest = json.load(open(taskDirectory / "dataset.json"))
+    data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
+    splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
+
+    # values = np.load(datasetDirectory / "replayData.npz", allow_pickle=False)
+    groups = splits["groupIndex"].astype(str)
     predictions: dict[str, np.ndarray] = {}
 
-    exactModel = joblib.load(modelDirectory / "exactXgboost.joblib")
-    predictions["exactXgboost"] = np.asarray(exactModel.predict(values["exact"]), dtype=float)
+    for fold in TASK3_FOLDS:
+        baseFoldDirectory = modelDirectory / f"fold{fold}"
+        for foldDirectory in baseFoldDirectory.iterdir():
+            if not foldDirectory.is_dir():
+                continue
+            predictions = {}
 
-    sdMix = joblib.load(modelDirectory / "sdmix4.joblib")
-    predictions["sdmix4"] = -predictSdMix(sdMix, values["exact"], values["expansion"], groups)
+            # exactModel = joblib.load(foldDirectory / "exactXgboost.joblib")
+            # predictions["exactXgboost"] = np.asarray(exactModel.predict(data["exact"]), dtype=float)
 
-    dpbr = DpbrPredictor.load(modelDirectory / "dpbr", concentration=64.0)
-    priors = dpbr.predictPriors(values["exact"])
-    predictions["dpbr64TopOne"] = dpbr.update(priors, pathwayCounts(values, np.arange(len(groups)), 64))
+            sdMix = joblib.load(foldDirectory / "sdmix4.joblib")
+            predictions["sdmix4"] = -predictSdMix(sdMix, data["exact"], data["expansion18"], groups)
 
-    chainState = joblib.load(modelDirectory / "chainGpProbabilityBest.joblib")
-    chainProbability = task3ChainProbabilityBest(chainState, values["chain"], groups, values["sourceIndex"])
-    predictions["chainGpProbabilityBest"] = -chainProbability
+            # dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / "dpbr", concentration=64.0)
+            # dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
+            # priors = dpbr.predictPriors(data["exact"])
+            # predictions["dpbr0"] = np.array([p.ler for p in priors])
+            # predictions["dpbr16"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 16))
+            # predictions["dpbr64"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 64))
+
+            chainState = joblib.load(foldDirectory / "chainGpProbabilityBest.joblib")
+            chainProbability = task3ChainProbabilityBest(chainState, data["chain"], groups)
+            predictions["chainGpProbabilityBest"] = -chainProbability
+
+            np.savez_compressed(foldDirectory / "predictions.npz", **predictions, allow_pickle=False)
+            print("saved", foldDirectory / "predictions.npz")
+
     return predictions
 
 
@@ -171,6 +197,7 @@ def comparePredictions(reproduced: dict[str, np.ndarray], frozenPath: Path, tole
 def main() -> None:
     repository = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
+    parser.add_argument("--taskRoot", type=Path, default=repository / "datasets" / "NEW")
     parser.add_argument("--datasetRoot", type=Path, default=repository / "datasets")
     parser.add_argument("--modelRoot", type=Path, default=repository / "models" / "final")
     parser.add_argument("--output", type=Path, default=repository / "results" / "modelReloadVerification.json")
@@ -179,34 +206,49 @@ def main() -> None:
 
     task2Directory = arguments.datasetRoot / "task2"
     task3Directory = arguments.datasetRoot / "task3"
-    report = {
-        "schemaVersion": 1,
-        "task2": comparePredictions(
-            predictTask2(task2Directory, arguments.modelRoot / "task2"),
-            task2Directory / "predictions.npz",
-            arguments.tolerance,
-        ),
-        "task3Replay": comparePredictions(
-            predictTask3Replay(task3Directory, arguments.modelRoot / "task3" / "replay"),
-            task3Directory / "predictions.npz",
-            arguments.tolerance,
-        ),
-        "task3Prospective": verifyTask3Prospective(
-            task3Directory,
-            arguments.modelRoot / "task3" / "prospective" / "sdmix4.joblib",
-        ),
-    }
-    report["passed"] = bool(
-        all(row["passed"] for row in report["task2"].values())
-        and all(row["passed"] for row in report["task3Replay"].values())
-        and report["task3Prospective"]["passed"]
+    # report = {
+    #     "schemaVersion": 1,
+    #     "task2": comparePredictions(
+    #         predictTask2(task2Directory, arguments.modelRoot / "task2"),
+    #         task2Directory / "predictions.npz",
+    #         arguments.tolerance,
+    #     ),
+    #     "task3Replay": comparePredictions(
+    #         predictTask3Replay(task3Directory, arguments.modelRoot / "task3" / "replay"),
+    #         task3Directory / "predictions.npz",
+    #         arguments.tolerance,
+    #     ),
+    #     "task3Prospective": verifyTask3Prospective(
+    #         task3Directory,
+    #         arguments.modelRoot / "task3" / "prospective" / "sdmix4.joblib",
+    #     ),
+    # }
+    # report["passed"] = bool(
+    #     all(row["passed"] for row in report["task2"].values())
+    #     and all(row["passed"] for row in report["task3Replay"].values())
+    #     and report["task3Prospective"]["passed"]
+    # )
+    # arguments.output.parent.mkdir(parents=True, exist_ok=True)
+    # arguments.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    # print(json.dumps(report, indent=2, sort_keys=True))
+    # if not report["passed"]:
+    #     raise SystemExit(1)
+
+    # arguments.output.parent.mkdir(parents=True, exist_ok=True)
+    predictTask2(
+        arguments.datasetRoot,
+        arguments.datasetRoot / "NEW/task2",
+        arguments.modelRoot/"task2"
     )
-    arguments.output.parent.mkdir(parents=True, exist_ok=True)
-    arguments.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    print(json.dumps(report, indent=2, sort_keys=True))
-    if not report["passed"]:
-        raise SystemExit(1)
+    predictTask3(
+        arguments.datasetRoot,
+        arguments.datasetRoot / "NEW/task3",
+        arguments.modelRoot / "task3"
+    )
 
 
 if __name__ == "__main__":
     main()
+
+
+# python scripts/evaluateSavedModels.py  --modelRoot models/NEW --output datasets/NEW

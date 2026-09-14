@@ -16,7 +16,7 @@ from bbqldpc.features import featureRegistry, decompDpbrFeatures
 from bbqldpc.datasets.final import loadFinalManifest
 from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
 from bbqldpc import BbCodeSpec, buildBbCode
-
+from bbqldpc.evaluation import withinGroupRankTarget, withinGroupTopRelevance
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -45,22 +45,33 @@ def load_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
     codesDf["m"] = [s[1] for s in codesDf["shape"]]
     codesDf["n"] = codesDf.ell * codesDf.m * 2
     codesDf["shape_"] = [str(s) for s in codesDf["shape"]]
+    codesDf["group"] = [f"{s[0]}x{s[1]}" for s in codesDf["shape"]]
+    groupOrder = {
+        g: i
+        for i, g in enumerate(list(codesDf["group"].unique()))
+    }
+    codesDf["groupIndex"] = [groupOrder[g] for g in codesDf["group"]]
 
     shape_order = [str(shape) for shape in codesDf["shape_"].unique()]
     codesDf["shape_id"] = [shape_order.index(shape) for shape in codesDf["shape_"]]
 
+    dpbrMap = {}
     for lerPath in manifest["LER"]:
+        # Assume only one file per physical error rate
         ler_data = json.loads((basePath / lerPath).read_text())
         per = ler_data["config"]["physicalErrorRate"]
         codesDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
         codesDf[f"LER@{per}_binned"] = pd.cut(codesDf[f"LER@{per}"], BINS, labels=BINS[1:])
         codesDf[f"LER@{per}_binned_"] = codesDf[f"LER@{per}_binned"].to_string()
+        # Extract where the dpbr features should be
+        dpbrMap[f"LER@{per}"] = Path(lerPath).stem + ".npz"
 
     return {
         "task": task,
         "manifest": manifest,
         "codes": codes,
         "df": codesDf,
+        "dpbr": dpbrMap,
     }
 
 
@@ -70,7 +81,10 @@ ALL_SPLITS = {
     "LER@0.03-shape": ('LER@0.03_binned_', 'shape_id', "LER@0.03"),
 }
 
-def compute_splits(dfSplit):
+def compute_splits(dfSplit: pd.DataFrame, taskNo: int) -> pd.DataFrame:
+    if taskNo not in [2, 3]:
+        print(f"Unrecognized taskNo: {taskNo}. Should be 2 or 3 only.")
+
     cv = StratifiedGroupKFold(n_splits=5, shuffle=False)
     for split_name, (strata_key, group_key, target_key) in ALL_SPLITS.items():
         splits = list(
@@ -85,9 +99,7 @@ def compute_splits(dfSplit):
         train_key = f"train_{split_name}"
         gen_key = f"gen_{split_name}"
 
-        dfSplit[f"target_{split_name}"] = dfSplit[target_key]
         dfSplit[train_key] = [s in 'abc' for s in dfSplit[split_name]]
-
         # For each group in the train splits, sample 2 entries to be added to a testing split
         xTestIndices = dfSplit[dfSplit[train_key]].groupby("shape_").sample(2, random_state=467678).index
         dfSplit[split_name] = np.where(np.isin(dfSplit.index, xTestIndices), "f", dfSplit[split_name])
@@ -97,6 +109,24 @@ def compute_splits(dfSplit):
         seen_groups = dfSplit[dfSplit[train_key]].shape_.unique()
         test_groups = dfSplit[~dfSplit[train_key]].shape_.unique()
 
+        dfSplit[f"target_{split_name}"] = dfSplit[target_key]
+        if taskNo == 3:
+            # Compute the within-group ranking. Isolate per split.
+            # Note that the f split will need special treatment later.
+            dfSplit[f"ranking_{split_name}"] = 0.
+            dfSplit[f"relevance_{split_name}"] = 0
+            for split in dfSplit[split_name].unique():
+                dfSplit.loc[dfSplit[split_name] == split, f"ranking_{split_name}"] = withinGroupRankTarget(
+                    dfSplit.loc[dfSplit[split_name] == split][target_key],
+                    dfSplit.loc[dfSplit[split_name] == split][group_key],
+                )
+                dfSplit.loc[dfSplit[split_name] == split, f"ranking_{split_name}"] = withinGroupTopRelevance(
+                    dfSplit.loc[dfSplit[split_name] == split][f"ranking_{split_name}"],
+                    dfSplit.loc[dfSplit[split_name] == split][group_key],
+                    n=3,
+                )
+
+        # Generalisation type tested
         dfSplit[gen_key] = [
             "0" if isTrain else "W" if shape in seen_groups else "Z"
             for shape, isTrain in
@@ -111,16 +141,16 @@ def build_task_dataset(root: Path, taskNo: int, datasetName: str):
     saveDir.mkdir(parents=True, exist_ok=True)
 
     data = load_data(root, datasetName)
-    splitDf = compute_splits(data["df"])
+    splitDf = compute_splits(data["df"], taskNo)
 
     exportCols = [
         col for col in splitDf.columns
-        if "train_" in col
-           or "gen_" in col
-           or "target_" in col
-           or col in ALL_SPLITS
-           or col == "id"
+        if np.any([
+            prefix in col
+            for prefix in ["train_", "gen_", "target_", "ranking_", "relevance_"]
+        ]) or col in (list(ALL_SPLITS.keys()) + ["id", "group", "groupIndex"])
     ]
+    print(exportCols)
     np.savez_compressed(
         saveDir / "splits.npz",
         **{
@@ -137,6 +167,10 @@ def build_task_dataset(root: Path, taskNo: int, datasetName: str):
         "data": str(Path("codes") / datasetName / data["manifest"]["splitFeatures"]),
         "splits": "splits.npz",
         "split_types": list(ALL_SPLITS.keys()),
+        "dpbrFeatures": {
+            split: str(Path("codes") / datasetName / data["dpbr"][target])
+            for split, (_, _, target) in ALL_SPLITS.items()
+        }
     }
 
     (saveDir / "dataset.json").write_text(
@@ -152,4 +186,4 @@ if __name__ == "__main__":
     root = Path(arguments.output)
 
     build_task_dataset(root, 2, "sampled")
-    # build_task_dataset(root, 3, "sampled")
+    build_task_dataset(root, 3, "sampled")
