@@ -59,12 +59,10 @@ class Encoder():
         encs = []
         for i in x:
             try:
-                print(len(encs))
                 e = self.encode_single(i)
                 encs.append(e)
             except Exception as e:
                 print(e)
-        print("encoder is done")
         return encs
 
 
@@ -109,7 +107,7 @@ class ChainCodeDataset(Dataset):
         return len(self.convertedCodes)
 
     def __getitem__(self, idx):
-        return self.convertedCodes[idx], (self.targets[idx] if self.targets is not None else None)
+        return self.convertedCodes[idx], (self.targets[idx] if self.targets is not None else 0)
 
 
 def getChainEmbedder(configPath: Path) -> tuple[Encoder, ChainComplexEmbedder]:
@@ -216,7 +214,7 @@ class GaussianProcess_QEC(gpytorch.models.ExactGP):
 
         mean_x = self.mean_module(z)
         covar_x = self.covar_module(z)
-        return MultivariateNormal(mean_x, covar_x)
+        return MultivariateNormal(mean_x, covariance_matrix=covar_x.double())
 
     def posterior(self, X: torch.Tensor):
         self.eval(); self.likelihood.eval()
@@ -275,7 +273,6 @@ def show_results(model, data_loader, encoder: Encoder, device: torch.device):
     print(f"R² Score: {R2:.4f}")
 
 
-
 def set_all_seeds(seed: int = 42):
     random.seed(seed)
     np.random.seed(seed)
@@ -303,8 +300,6 @@ def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarge
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)
-
-    print(fullDataset[trainIndices[:2]])
 
     # split datasets
     trainLoader = DataLoader(
@@ -377,7 +372,7 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
         mean_input=embedder.d_model,
         code_dict={
             tuple(x.tolist()): code
-            for x,code in zip(trainX, trainCodes)
+            for x,code in zip(torch.as_tensor(fullDataset.X), fullDataset.convertedCodes)
         }
     )
 
@@ -430,15 +425,20 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
 def evalChainGP(modelState: dict, codesPath: Path, taskDir: Path) -> tuple[np.ndarray, np.ndarray]:
     model = modelState["model"]
     fullDataset = ChainCodeDataset(codesPath, taskDir, targets=None)
-    testX = torch.as_tensor(fullDataset.X)
+    testX = torch.as_tensor(fullDataset.X, dtype=torch.float32)
 
-    with gpytorch.settings.fast_pred_var():
-        # predictive distribution of y (test predictive)
-        pred = model.likelihood(model(testX))   # MultivariateNormal over y|X
-        mean = pred.mean
-        var  = pred.variance
+    # update the code embedding dict:
+    model.code_dict.update({
+        tuple(x.tolist()): code
+        for x,code in zip(testX, fullDataset.convertedCodes)
+    })
 
-    return mean.numpy(),  var.numpy()
+    # predictive distribution of y (test predictive)
+    pred = model.posterior(testX)   # MultivariateNormal over y|X
+    mean = pred.mean
+    var  = pred.variance
+
+    return mean.detach().numpy(), var.detach().numpy()
 
 
 def evalChainMLP(modelState: dict, codesPath: Path, taskDir: Path) -> np.ndarray:
@@ -456,11 +456,7 @@ def evalChainMLP(modelState: dict, codesPath: Path, taskDir: Path) -> np.ndarray
     with torch.no_grad():
         for x_batch, y_batch in loader:
             sample_views_list = encoder.encode(x_batch)  # DO NOT .to(device); it's a list of dicts
-            print("sample_views_list:", len(sample_views_list))
-            y_batch = y_batch.to(device).float().view(-1, 1)  # (B,1)
-            print("y_batch:", y_batch)
-
             pred = model(sample_views_list)  # (B,1)
             all_preds.append(pred)
 
-    return torch.stack(all_preds, dim=0).numpy()
+    return torch.stack(all_preds, dim=0).detach().numpy()
