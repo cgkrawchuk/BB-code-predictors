@@ -377,18 +377,21 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
     fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
     ax1.set_title("Sureness when correct")
 
-    resultsDf.loc[(restrictFold, ), [
+    ax = resultsDf.loc[(restrictFold, ), [
         f"{k}_{segment}"
         for segment in SEGMENT_NAMES
         for k in ["bestHitsPercent"]
     ]].plot.barh(ax=ax2, title=f"Best hits (fold {restrictFold})")
+    ax.grid(True)
 
-    resultsDf.loc[(restrictFold, ), [
+    ax = resultsDf.loc[(restrictFold, ), [
         f"{k}_{segment}"
         for segment in SEGMENT_NAMES
         for k in ["meanWithinGroupSpearman"]
     ]].plot.barh(ax=ax3, title=f"Within group correlation (fold {restrictFold})")
+    ax.grid(True)
 
+    # todo: R^2?
 
     fig.suptitle(title)
     export_fig(fig, filepath)
@@ -450,8 +453,15 @@ def extract_predictions(root: Path, modelPath: Path, task: int):
             splitName = splitPath.name.split("split")[-1]
             modelCard = json.loads((splitPath / "MODEL_CARD.json").read_text())
             predictions = np.load(splitPath / "predictions.npz", allow_pickle=False)
+            if (splitPath / "predictions_chain.npz").exists():
+                predictions_chain = np.load(splitPath / "predictions_chain.npz", allow_pickle=False)
+            else:
+                predictions_chain = {}
 
-            df = pd.DataFrame({k: predictions[k] for k in predictions.keys()})
+            df = pd.DataFrame({
+                **{k: predictions[k] for k in predictions.keys()},
+                **{k: predictions_chain[k] for k in predictions_chain.keys()},
+            })
             df["splitName"] = splitName
             df["foldName"] = foldName
 
@@ -525,7 +535,11 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
     # Acc
     for task in [2, 3]:
         model_names = {
-            2: ["exactXgboost", "pw2Xgboost", "chainGp", "dpbr0", "dpbr64"],
+            2: [
+                "exactXgboost", "pw2Xgboost",
+                "chainMLP", "chainGp", "legacyChainGp",
+                "dpbr0", "dpbr64"
+            ],
             3: ["sdmix4", "chainGpProbabilityBest"],
         }
 
