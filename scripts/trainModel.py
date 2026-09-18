@@ -18,6 +18,9 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRanker, XGBRegressor
 
+from bbqldpc import BuiltBbCode
+from bbqldpc.bo4qecPort import fitChainEmbedding, fitChainGP
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
@@ -45,8 +48,8 @@ SDMIX_RANK_PARAMETERS = {
 # Reserve e for testing
 TASK2_FOLDS = {
     # name: (train, validation, test)
-    "B": (("a",), "b", ("e", "f")),
-    "C": (("a", "b"), "c", ("e", "f")),
+    # "B": (("a",), "b", ("e", "f")),
+    # "C": (("a", "b"), "c", ("e", "f")),
     "D": (("a", "b", "c"), "d", ("e", "f")),
 }
 TASK3_FOLDS = {
@@ -287,13 +290,35 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
         foldOutput = outputDirectory / f"fold{fold}" / f"split{splitName}"
         foldOutput.mkdir(parents=True, exist_ok=True)
         for mName in requested:
-            if mName == "chainGp":
+            if mName == "legacyChainGp":
                 # Sometimes saving might not return a nested array
                 modelData = data["chain"]
                 if modelData.dtype == "object":
                     modelData = np.stack(modelData)
 
                 state = fitTask2ChainGp(modelData, logTarget, train, valid, SEED_BASE + foldIndex)
+                joblib.dump(state, foldOutput / "legacyChainGp.joblib", compress=3)
+
+            if mName == "chainMLP":
+                state = fitChainEmbedding(
+                    taskDirectory / "chainConfig.json",
+                    datasetDirectory / manifest["codes"],
+                    taskDirectory,
+                    logTarget,
+                    train[:10], valid,
+                    SEED_BASE + foldIndex,
+                )
+                joblib.dump(state, foldOutput / "chainMLP.joblib", compress=3)
+
+            if mName == "chainGp":
+                state = fitChainGP(
+                    taskDirectory / "chainConfig.json",
+                    datasetDirectory / manifest["codes"],
+                    taskDirectory,
+                    logTarget,
+                    train[:10], valid,
+                    SEED_BASE + foldIndex,
+                )
                 joblib.dump(state, foldOutput / "chainGp.joblib", compress=3)
 
             if mName == "dpbr":

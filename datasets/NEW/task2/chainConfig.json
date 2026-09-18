@@ -1,0 +1,16 @@
+{
+    "viewsInfo": [
+      {"name":"decode",
+       "partite_classes":["SZ","DQ","SX"],
+       "relations":["SZ_DQ","DQ_SZ","DQ_SX","SX_DQ"]
+       },
+      {"name":"xlogic",
+       "partite_classes":["DQ","SX","LX"],
+       "relations":["DQ_SX","SX_DQ","LX_DQ","DQ_LX"]
+       },
+      {"name":"zlogic",
+       "partite_classes":["SZ","DQ","LZ"],
+       "relations":["SZ_DQ","DQ_SZ","LZ_DQ","DQ_LZ"]
+       }
+    ]
+}
