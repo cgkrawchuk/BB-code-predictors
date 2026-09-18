@@ -9,3 +9,6 @@ models/*
 .DS_Store
 
 tutorialOutput/
+
+datasets/
+!datasets/*/codes.json

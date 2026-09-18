@@ -10,6 +10,8 @@ import sys
 import joblib
 import numpy as np
 
+from bbqldpc.bo4qecPort import evalChainMLP, evalChainGP
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bbqldpc.pathway import DpbrPredictor, PathwayCounts
@@ -61,13 +63,23 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
             pw2Model = joblib.load(foldDirectory / "pw2Xgboost.joblib")
             predictions["pw2Xgboost"] = np.exp(pw2Model.predict(data["pw2"]))
 
-            chainState = joblib.load(foldDirectory / "chainGp.joblib")
+            chainState = joblib.load(foldDirectory / "legacyChainGp.joblib")
             chainInput = np.asarray(data["chain"], dtype=np.float32)
             compressed = chainState["pca"].transform(chainState["scaler"].transform(chainInput))
             residual, standardDeviation = chainState["gp"].predict(compressed, return_std=True)
             mean = chainState["linear_mean"].predict(compressed) + residual
-            predictions["chainGp"] = np.exp(mean)
-            predictions["chainGpLogStd"] = standardDeviation
+            predictions["legacyChainGp"] = np.exp(mean)
+            predictions["legacyChainGpLogStd"] = standardDeviation
+
+            chainMLP = joblib.load(foldDirectory / "chainMLP.joblib")
+            predictions["chainMLP"] = np.exp(evalChainMLP(
+                chainMLP, datasetDirectory / manifest["codes"], taskDirectory
+            ))
+
+            chainGP = joblib.load(foldDirectory / "chainGP.joblib")
+            chainGpMean, chainGpVar = evalChainGP(chainGP, datasetDirectory / manifest["codes"], taskDirectory)
+            predictions["chainGp"] = np.exp(chainGpMean)
+            predictions["chainGpLogStd"] = chainGpVar
 
             dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / "dpbr", concentration=64.0)
             dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])

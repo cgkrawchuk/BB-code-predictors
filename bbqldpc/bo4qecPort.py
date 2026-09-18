@@ -77,7 +77,7 @@ class LogCoshLoss(nn.Module):
 
 
 class ChainCodeDataset(Dataset):
-    def __init__(self, codesPath: Path, saveDir: Path, targets: np.ndarray):
+    def __init__(self, codesPath: Path, saveDir: Path, targets: np.ndarray | None):
         self.codesPath = codesPath
         convertedCodesPath = saveDir / (codesPath.stem + "_chain.pkl")
 
@@ -106,10 +106,10 @@ class ChainCodeDataset(Dataset):
 
 
     def __len__(self):
-        return len(self.targets)
+        return len(self.convertedCodes)
 
     def __getitem__(self, idx):
-        return self.convertedCodes[idx], self.targets[idx]
+        return self.convertedCodes[idx], (self.targets[idx] if self.targets is not None else None)
 
 
 def getChainEmbedder(configPath: Path) -> tuple[Encoder, ChainComplexEmbedder]:
@@ -286,6 +286,10 @@ def set_all_seeds(seed: int = 42):
     torch.backends.cudnn.benchmark = False
 
 
+def custom_collate(batch: list[tuple]) -> tuple[list, torch.Tensor]:
+    xs, ys = zip(*batch)
+    return list(xs), torch.tensor(ys, dtype=torch.float32)
+
 
 def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
     set_all_seeds(seed)
@@ -303,13 +307,9 @@ def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarge
     print(fullDataset[trainIndices[:2]])
 
     # split datasets
-    def custom_collate(batch):
-        xs, ys = zip(*batch)
-        return list(xs), torch.tensor(ys, dtype=torch.float32)
-
     trainLoader = DataLoader(
         list(zip(*fullDataset[trainIndices])),
-        batch_size=1, shuffle=False, collate_fn=custom_collate
+        batch_size=16, shuffle=False, collate_fn=custom_collate
     )
     validLoader = DataLoader(
         list(zip(*fullDataset[validIndices])),
@@ -323,17 +323,13 @@ def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarge
     history = []
     epochs = 200
     for epoch in range(epochs):
-        print("epoch:", epoch)
         total_loss = 0.0
         for x_batch, y_batch in trainLoader:
             sample_views_list = encoder.encode(x_batch)  # DO NOT .to(device); it's a list of dicts
-            print("sample_views_list:", len(sample_views_list))
             y_batch = y_batch.to(device).float().view(-1, 1)  # (B,1)
-            print("y_batch:", y_batch)
 
             optimizer.zero_grad()
             pred = model(sample_views_list)  # (B,1)
-            print("pred:", pred)
             loss = criterion(pred, y_batch)
             loss.backward()
             optimizer.step()
@@ -429,3 +425,42 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
         "encoder": encoder,
         "embedder": embedder,
     }
+
+
+def evalChainGP(modelState: dict, codesPath: Path, taskDir: Path) -> tuple[np.ndarray, np.ndarray]:
+    model = modelState["model"]
+    fullDataset = ChainCodeDataset(codesPath, taskDir, targets=None)
+    testX = torch.as_tensor(fullDataset.X)
+
+    with gpytorch.settings.fast_pred_var():
+        # predictive distribution of y (test predictive)
+        pred = model.likelihood(model(testX))   # MultivariateNormal over y|X
+        mean = pred.mean
+        var  = pred.variance
+
+    return mean.numpy(),  var.numpy()
+
+
+def evalChainMLP(modelState: dict, codesPath: Path, taskDir: Path) -> np.ndarray:
+    model = modelState["model"]
+    encoder = modelState["encoder"]
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    fullDataset = ChainCodeDataset(codesPath, taskDir, targets=None)
+
+    loader = DataLoader(
+        fullDataset, batch_size=16, shuffle=False, collate_fn=custom_collate
+    )
+    model.eval()
+    all_preds = []
+    with torch.no_grad():
+        for x_batch, y_batch in loader:
+            sample_views_list = encoder.encode(x_batch)  # DO NOT .to(device); it's a list of dicts
+            print("sample_views_list:", len(sample_views_list))
+            y_batch = y_batch.to(device).float().view(-1, 1)  # (B,1)
+            print("y_batch:", y_batch)
+
+            pred = model(sample_views_list)  # (B,1)
+            all_preds.append(pred)
+
+    return torch.stack(all_preds, dim=0).numpy()

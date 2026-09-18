@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import faulthandler
+faulthandler.enable()
+
+
 import argparse
 import json
 import math
@@ -180,6 +184,8 @@ def fitSdMix4(exact: np.ndarray, expansion: np.ndarray, target: np.ndarray, rele
 
 def fitTask2ChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
     values = np.asarray(features, dtype=np.float32)
+
+    # todo: add graph embedding to obtain latent space.
 
     selectionScaler = StandardScaler().fit(values[trainIndices])
     selectionStandard = selectionScaler.transform(values)
@@ -446,7 +452,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("datasetDirectory", type=Path)
     parser.add_argument("taskDirectory", type=Path)
-    parser.add_argument("--model", choices=("all", "exactXgboost", "pw2Xgboost", "chainGp", "chainGpProbabilityBest", "sdmix4", "dpbr"), default="all")
+    parser.add_argument("--model", choices=(
+        "all", "exactXgboost", "pw2Xgboost",
+        "chainGp", "legacyChainGP", "chainMLP", "chainGpProbabilityBest",
+        "sdmix4", "dpbr"
+    ), default="all")
     parser.add_argument("--fold", choices=(tuple(TASK2_FOLDS.keys()) + ("all",)), default="all")
     parser.add_argument("--splitName", type=str)
     parser.add_argument("--scope", choices=("replay", "prospective"), default="replay")
@@ -486,6 +496,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-
-# python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape'
-# python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape'
+"""
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model chainGp
+python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape'
+"""
