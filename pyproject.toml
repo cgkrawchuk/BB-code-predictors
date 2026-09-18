@@ -18,6 +18,12 @@ dependencies = [
   "ldpc==2.4.1",
   "matplotlib==3.10.8",
   "notebook>=7.6.2",
+  "torch>=2.14.0",
+  "botorch>=0.18.1",
+  "torch-geometric>=2.8.0.post1",
+  "bposd>=2.1",
+  "toponetx>=0.2.0",
+  "pandas>=3.0.5",
 ]
 
 [project.optional-dependencies]
