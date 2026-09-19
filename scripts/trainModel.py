@@ -311,7 +311,7 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     datasetDirectory / manifest["codes"],
                     taskDirectory,
                     logTarget,
-                    train[:10], valid,
+                    train, valid,
                     SEED_BASE + foldIndex,
                 )
                 joblib.dump(state, foldOutput / "chainMLP.joblib", compress=3)
@@ -322,7 +322,7 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     datasetDirectory / manifest["codes"],
                     taskDirectory,
                     logTarget,
-                    train[:10], valid,
+                    train, valid,
                     SEED_BASE + foldIndex,
                 )
                 joblib.dump(state, foldOutput / "chainGp.joblib", compress=3)
@@ -496,7 +496,11 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
+
 """
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model chainGp
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape'
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape'
+
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model chainMLP
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model chainGp
 """

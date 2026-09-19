@@ -8,6 +8,7 @@ import os
 import numpy as np
 import pickle
 import math
+from datetime import datetime
 
 from tqdm import tqdm
 import matplotlib.pyplot as plt
@@ -223,7 +224,7 @@ class GaussianProcess_QEC(gpytorch.models.ExactGP):
             return self.likelihood(self(X))
 
 
-def show_results(model, data_loader, encoder: Encoder, device: torch.device):
+def show_results(model, data_loader, encoder: Encoder, device: torch.device, desc: str):
     model.eval()
 
     mse_sum = 0.0
@@ -261,7 +262,7 @@ def show_results(model, data_loader, encoder: Encoder, device: torch.device):
     plt.legend()
     plt.grid(True)
     plt.tight_layout()
-    plt.show()
+    plt.savefig(f"./temp/train_gp_{desc}")
 
     # Metrics
     mse = mse_sum / n_total
@@ -334,7 +335,7 @@ def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarge
         avg = total_loss / len(trainLoader)
         history.append(avg)
         if epoch % 25 == 0 and epoch >= 1:
-            show_results(model, validLoader, encoder, device)
+            show_results(model, validLoader, encoder, device, desc=f"ep{epoch}")
         print(f"Epoch {epoch + 1:>3d} | Loss: {avg:.6f}")
 
     return {
@@ -459,4 +460,4 @@ def evalChainMLP(modelState: dict, codesPath: Path, taskDir: Path) -> np.ndarray
             pred = model(sample_views_list)  # (B,1)
             all_preds.append(pred)
 
-    return torch.stack(all_preds, dim=0).detach().numpy()
+    return torch.cat(all_preds, dim=0).squeeze().detach().numpy()
