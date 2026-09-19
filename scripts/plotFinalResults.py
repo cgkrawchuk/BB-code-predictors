@@ -17,57 +17,21 @@ from bbqldpc import BbCodeSpec, buildBbCode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-#Sorry I know this plotting is horrendous ... I knew you'd redo it anyways, so minimal effort
-
-def readRows(path: Path) -> list[dict[str, str]]:
-    with path.open() as handle:
-        return list(csv.DictReader(handle))
-
-
-def ratio(value: str) -> float | None:
-    if "/" not in value:
-        return None
-    numerator, denominator = value.split("/", 1)
-    try:
-        return float(numerator) / float(denominator)
-    except ValueError:
-        return None
-
-
-def plotTask1(rows: list[dict[str, str]], output: Path) -> None:
-    available = [(row["model"], ratio(row["distinctSeparated"])) for row in rows]
-    available = [(name, value) for name, value in available if value is not None]
-    plt.figure(figsize=(9, 4.5))
-    plt.bar([name for name, _ in available], [value for _, value in available])
-    plt.ylabel("Distinct-pair separation rate")
-    plt.xticks(rotation=30, ha="right")
-    plt.tight_layout()
-    plt.savefig(output, dpi=160)
-    plt.close()
-
-
-def plotTask2(rows: list[dict[str, str]], output: Path) -> None:
-    available = [(row["model"], row["meanSpearman"]) for row in rows if row["meanSpearman"] != "n/a"]
-    plt.figure(figsize=(9, 4.5))
-    plt.bar([name for name, _ in available], [float(value) for _, value in available])
-    plt.ylabel("Mean within-group Spearman")
-    plt.xticks(rotation=30, ha="right")
-    plt.tight_layout()
-    plt.savefig(output, dpi=160)
-    plt.close()
-
-
-def plotTask3(rows: list[dict[str, str]], output: Path) -> None:
-    available = [(row["model"], ratio(row["replayHits"])) for row in rows]
-    available = [(name, value) for name, value in available if value is not None]
-    plt.figure(figsize=(9, 4.5))
-    plt.bar([name for name, _ in available], [value for _, value in available])
-    plt.ylabel("Replay exact-best hit rate")
-    plt.xticks(rotation=30, ha="right")
-    plt.tight_layout()
-    plt.savefig(output, dpi=160)
-    plt.close()
-
+COLORS = [
+    "#770026","#cd2449", # Red
+    "#a0c88a","#6bab73","#4e724c", # Green
+    "#888ed1","#6963a4", # Purple
+    # Cycle back to green
+    "#a0c88a", "#6bab73", "#4e724c",
+]
+GREYSCALE = ["#171616", "#4B4C51", "#7f828c", "#ABB1B7", "#d6dfe1"]
+BLACK = "#171616"
+MODELS = [
+    "exactXgboost", "pw2Xgboost",
+    "chainGp", "legacyChainGp", "chainMLP",
+    "sdmix4", "dpbr",
+    "chainGpProbabilityBest",
+]
 
 # Should match trainModel.py
 TASK2_FOLDS = {
@@ -204,7 +168,7 @@ def plot_group_hist(df:pd.DataFrame, title: str, filepath: Path, grouped_by: lis
         else:
             # Get logspace bins
             bins = np.logspace(-4, 0, 100)
-            ax = df.plot.hist(y=k, bins=[0,] + bins, title=title, logx=True, figsize=(10, 5), rot=90, label="Logical error")
+            ax = df.plot.hist(y=k, bins=[0,] + bins, title=title, logx=True, figsize=(10, 5), rot=90, label="Logical error", color=COLORS[0])
             ax.axvline(float(k.split('LER@')[-1]), label="Physical error", linestyle="--")
             ax.set_xlabel("Error rate")
             ax.legend()
@@ -247,7 +211,7 @@ def vis_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, featureNames:
         export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-counts_{k}'))
 
     clashSummary = clashesDf.loc[:, CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES].sum()
-    ax1 = clashSummary.plot.bar(rot=90, logy=True)
+    ax1 = clashSummary.plot.bar(rot=90, logy=True, color=COLORS[0])
     ax1.grid(True)
     export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts'))
 
@@ -316,7 +280,12 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             # For the f test split, also append the other seen pool members.
             f_groups = set(df[df.split == 'f'].group.unique())
             test_f = np.isin(df.split, trainSplits + ("f", ))
+            df[f"{fold}_{split}_segment"] = np.where(
+                train, "train",
+                np.where(valid, "valid", np.where(test_e, "test_e", "test_f"))
+            )
 
+            # Extract per-model and per-group summary stats
             for model in modelNames:
                 if model not in df:
                     continue
@@ -326,7 +295,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     "fold": fold,
                 }
                 for segment, indices in zip(SEGMENT_NAMES, [train, valid, test_e, test_f]):
-                    print(segment, indices, df[indices])
+                    # print(segment, indices, df[indices])
                     extras = {
                         **bestSelectionMetrics(
                             df[indices]["target"],
@@ -371,30 +340,96 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
     # Restrict display folds
     restrictFold = 'D'
-    fig, ((ax0, ax1), (ax2, ax3)) = plt.subplots(2, 2, figsize=(15, 10))
+    fig, ((ax0, ax1), (ax2, ax3), (ax4, ax5)) = plt.subplots(3, 2, figsize=(15, 15))
+
+    # Sureness and regret distributions
     fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold)].boxplot(by=grouping_keys, column="regret", rot=0, ax=ax0, vert=False)
     ax0.set_title("Regret")
     fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
     ax1.set_title("Sureness when correct")
 
+    # Best hits bar chart
     ax = resultsDf.loc[(restrictFold, ), [
         f"{k}_{segment}"
         for segment in SEGMENT_NAMES
         for k in ["bestHitsPercent"]
-    ]].plot.barh(ax=ax2, title=f"Best hits (fold {restrictFold})")
+    ]].plot.barh(color=COLORS, ax=ax2, title=f"Best hits (fold {restrictFold})")
     ax.grid(True)
 
+    # Spearman bar chart
     ax = resultsDf.loc[(restrictFold, ), [
         f"{k}_{segment}"
         for segment in SEGMENT_NAMES
         for k in ["meanWithinGroupSpearman"]
-    ]].plot.barh(ax=ax3, title=f"Within group correlation (fold {restrictFold})")
+    ]].plot.barh(color=COLORS, ax=ax3, title=f"Within group correlation (fold {restrictFold})")
     ax.grid(True)
 
-    # todo: R^2?
+    # MSE bar chart
+    ax = resultsDf.loc[(restrictFold,), [
+        f"{k}_{segment}"
+        for segment in SEGMENT_NAMES
+        for k in ["MSE"]
+    ]].plot.barh(color=COLORS, ax=ax4, title=f"R2 and MSE ({restrictFold})")
+    ax.grid(True)
+    ax.set_xlabel("MSE")
+
+    # R2 bars
+    ax = resultsDf.loc[(restrictFold,), [
+        f"{k}_{segment}"
+        for segment in SEGMENT_NAMES
+        for k in ["R2"]
+    ]].plot.barh(color=COLORS, linestyle="", ax=ax5)
+    ax.grid(True)
+    ax.set_xlabel("R2")
 
     fig.suptitle(title)
     export_fig(fig, filepath)
+
+    # Raw values vs true values
+    fig, axss = plt.subplots(2, len(SEGMENT_NAMES), figsize=(15, 10))
+    subDf = df[(df.foldName == restrictFold)]
+    for axs, splitName in zip(axss, subDf.splitName.unique()):
+        plotDf = subDf[(df.splitName == splitName)].sort_values(by="target")
+
+        for ax, segment in zip(axs, SEGMENT_NAMES):
+            ax.set_title(f"{splitName} predicted LER for {segment}")
+            restrictedDf = plotDf[plotDf[f"{restrictFold}_{splitName}_segment"] == segment]
+            ax.scatter(
+                restrictedDf.target,
+                np.ones_like(restrictedDf.target),
+                color=GREYSCALE[SEGMENT_NAMES.index(segment)],
+                label=segment
+            )
+            ax.plot(
+                restrictedDf["target"], restrictedDf["target"],
+                linestyle="--", color=BLACK,
+                label="True LER"
+            )
+            for model in modelNames:
+                if model not in df or model not in MODELS:
+                    continue
+
+                ax.plot(
+                    restrictedDf["target"], restrictedDf[model],
+                    label=model,
+                    color=COLORS[MODELS.index(model)]
+                )
+                # if model in ["legacyChainGp", "chainGp"]:
+                #     # variance as error region
+                #     ax5.fill_between(
+                #         subDf["target"],
+                #         subDf[model] + subDf[f"{model}LogStd"],
+                #         subDf[model] - subDf[f"{model}LogStd"],
+                #         alpha=0.1,
+                #         label="_",
+                #         color=COLORS[MODELS.index(model)],
+                #     )
+            ax.grid(True)
+            ax.loglog()
+            ax.legend()
+
+    fig.suptitle(title)
+    export_fig(fig, addDetailToFp(filepath, "_LERpreds"))
 
     print(resultsDf)
     resultsDf.to_csv(filepath.with_suffix(".csv"))
@@ -438,8 +473,6 @@ def extract_predictions(root: Path, modelPath: Path, task: int):
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
     splitDf = pd.DataFrame({k: splits[k] for k in splits.keys()})
 
-    print(splitDf)
-
     dfs = []
     for foldPath in (modelPath / f"task{task}").iterdir():
         if not foldPath.is_dir():
@@ -476,6 +509,7 @@ def extract_predictions(root: Path, modelPath: Path, task: int):
             dfs.append(df)
 
     predDf = pd.concat(dfs)
+    print("predictions", list(predDf.keys()))
     return {
         "task": task,
         "manifest": manifest,
@@ -525,6 +559,7 @@ def plot_basic_info(outDir: Path, task: int, clashesDf: pd.DataFrame, featuresDf
 
 
 def plotting(root: Path, modelPath: Path, outDir: Path):
+    # Dataset info
     # for task in ["adversarial", "sampled"]:
     #     print(f"\n\n-------- Task {task} --------")
     #     baseData = extract_code_data(root, task)
@@ -552,102 +587,6 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
             filepath=outDir / f"task{task}_scores.png",
         )
 
-    # for task in [1,2,3]:
-    #     print(f"\n\n-------- Task {task} --------")
-    #     baseData = extract_task_data(root, outDir, task)
-    #
-    #     # Code and LER distributions
-    #     plot_basic_info(outDir, **baseData)
-    #
-    #     # Task-specific results
-    #     if task == 2:
-    #         manifest2 = baseData["manifest"]
-    #
-    #         data2 = np.load(root / "task2" / manifest2["data"])
-    #         pred2 = np.load(root / "task2" / manifest2["predictions"])
-    #
-    #         data2_df = pd.DataFrame({
-    #             "codeId": [str(i) for i in data2["ids"]],
-    #             "n": data2["n"],
-    #             "k": data2["k"],
-    #             "LER": data2["target"],
-    #             "split": data2["split"],
-    #         })
-    #         modelNames2 = ['exactXgboost', 'chainGp', 'chainGpLogStd', 'dpbr64', 'pw2Xgboost', 'rawMaximumFractional']
-    #         pred2_df = pd.DataFrame({k: pred2[k] for k in pred2.keys()})
-    #         pred2_df["codeId"] = pred2_df.ids
-    #         # append LER and split info
-    #         data2_df_ = data2_df.set_index("codeId")
-    #         pred2_df["LER"] = [
-    #             data2_df_.loc[codeId].LER
-    #             for codeId in pred2_df.codeId
-    #         ]
-    #         pred2_df["split"] = [
-    #             data2_df_.loc[codeId].split
-    #             for codeId in pred2_df["codeId"]
-    #         ]
-    #
-    #         plot_group_hist(
-    #             data2_df, "Task2 LER histogram by training split", grouped_by=["split"],
-    #             filepath=outDir / "task2split_ler_hist.png"
-    #         )
-    #         summary_eval_stats(
-    #             pred2_df, modelNames2, "Task 2 combined scores",
-    #             grouping_keys=["group"],
-    #             filepath=outDir / "task2_scores.png",
-    #         )
-    #
-    #     if task == 3:
-    #         manifest3 = baseData["manifest"]
-    #         codeManifest3 = json.loads((Path(root) / "task3" / "codes.json").read_text())
-    #         codes3 = codeManifest3["codes"]
-    #         pools3 = pd.DataFrame(codeManifest3["pools"])
-    #         pools3Dict = {
-    #             str(codeId): pool["pool_id"]
-    #             for pool in codeManifest3["pools"]
-    #             for codeId in pool["code_ids"]
-    #         }
-    #
-    #         # TODO: ids don't match?
-    #         # features3_df['pool'] = [
-    #         #     pools3Dict[codeId] if codeId in pools3Dict else 'undefined'
-    #         #     for codeId in features3_df["codeId"]
-    #         # ]
-    #
-    #         modelNames3 = ["exactXgboost", "chainGpProbabilityBest", "dpbr64TopOne", "sdmix4"]
-    #
-    #         pred3 = np.load(root / "task3" / manifest3["predictions"])
-    #         replayData3 = np.load(root / "task3" / manifest3["predictions"])
-    #         replay3_df = pd.DataFrame({k: replayData3[k] for k in replayData3.keys()})
-    #         prospPools3 = np.load(root / "task3" / manifest3["prospectivePools"])
-    #         pred3_df = pd.DataFrame({k: pred3[k] for k in pred3})
-    #         pred3_df["LER"] = pred3_df["target"]  # alias
-    #
-    #         summary_eval_stats(
-    #             pred3_df, modelNames3, "Task 3 scores",
-    #             filepath=outDir / "task3_scores.png",
-    #         )
-    #
-    #         plot_group_hist(
-    #             pred3_df, "Task 3 grouped LER distribution",
-    #             grouped_by=["groups"],
-    #             filepath=outDir / "task3_grouped_ler_hist.png",
-    #         )
-    #         # plot_group_hist(
-    #         #     features3_df, "Task 3 prospective grouped LER distribution",
-    #         #     grouped_by=["pool"],
-    #         #     filepath=outDir / "task3_prospective_grouped_ler_hist.png",
-    #         # )
-    #
-    #         # # Check for clashes across the entire combined dataset
-    #         # features23_df = pd.concat([features3_df, features2_df], axis=0)
-    #         # clashes23_df = get_clashes_df(features23_df, CLASH_FEATURE_NAMES, "Task 3 + task 2",  path=outDir / "task23_clashes.csv")
-    #         # if len(clashes23_df) != len(clashes3_df):
-    #         #     vis_clashes(
-    #         #         clashes23_df, features23_df, CLASH_FEATURE_NAMES, "Task 2 + 3 clashes",
-    #         #         filepath=outDir / "task23_clashes.png",
-    #         #     )
-
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -655,14 +594,6 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("results/finalModels/figures"))
     arguments = parser.parse_args()
     arguments.output.mkdir(parents=True, exist_ok=True)
-    # functions = {1: plotTask1, 2: plotTask2, 3: plotTask3}
-    # for task, function in functions.items():
-    #     path = arguments.results / f"task{task}.csv"
-    #     if not path.exists():
-    #         continue
-    #     output = arguments.output / f"task{task}.png"
-    #     function(readRows(path), output)
-    #     print(f"wrote {output}")
 
     plotting(root=Path("./datasets").resolve(), modelPath=Path('./models/NEW'), outDir=arguments.output)
 
