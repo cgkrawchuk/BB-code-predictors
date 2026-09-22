@@ -57,11 +57,9 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
                 continue
             predictions = {}
 
-            exactModel = joblib.load(foldDirectory / "exactXgboost.joblib")
-            predictions["exactXgboost"] = np.exp(exactModel.predict(data["exact"]))
-
-            pw2Model = joblib.load(foldDirectory / "pw2Xgboost.joblib")
-            predictions["pw2Xgboost"] = np.exp(pw2Model.predict(data["pw2"]))
+            for xgFeatures in ['exact', 'pw2', 'crossSummary']:
+                xgboostModel = joblib.load(foldDirectory / f"{xgFeatures}Xgboost.joblib")
+                predictions[f"{xgFeatures}Xgboost"] = np.exp(xgboostModel.predict(data[xgFeatures]))
 
             chainState = joblib.load(foldDirectory / "legacyChainGp.joblib")
             chainInput = np.asarray(data["chain"], dtype=np.float32)
@@ -112,7 +110,7 @@ def task3ChainProbabilityBest(state: dict, features: np.ndarray, groups: np.ndar
     count = len(features)
     sourceFeatures = np.asarray(features, dtype=float)
     sourceGroups = np.asarray(groups)
-    standard = state["scaler"].transform(sourceFeatures)
+    standard = state["pca"].transform(state["scaler"].transform(sourceFeatures))
     probability = np.zeros(count, dtype=float)
     random = np.random.default_rng(TASK3_CHAIN_SEED)
     for group in dict.fromkeys(sourceGroups.tolist()):
@@ -141,8 +139,9 @@ def predictTask3(datasetDirectory: Path, taskDirectory: Path, modelDirectory: Pa
                 continue
             predictions = {}
 
-            # exactModel = joblib.load(foldDirectory / "exactXgboost.joblib")
-            # predictions["exactXgboost"] = np.asarray(exactModel.predict(data["exact"]), dtype=float)
+            for xgFeatures in ['exact', 'pw2', 'crossSummary']:
+                xgboostModel = joblib.load(foldDirectory / f"{xgFeatures}Xgboost.joblib")
+                predictions[f"{xgFeatures}Xgboost"] = np.asarray(xgboostModel.predict(data[xgFeatures]), dtype=float)
 
             sdMix = joblib.load(foldDirectory / "sdmix4.joblib")
             predictions["sdmix4"] = -predictSdMix(sdMix, data["exact"], data["expansion18"], groups)
