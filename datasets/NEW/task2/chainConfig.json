@@ -12,5 +12,6 @@
        "partite_classes":["SZ","DQ","LZ"],
        "relations":["SZ_DQ","DQ_SZ","LZ_DQ","DQ_LZ"]
        }
-    ]
+    ],
+    "dropout": 0
 }

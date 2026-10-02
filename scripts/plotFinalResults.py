@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import json
 import pandas as pd
+from tqdm import tqdm
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -35,6 +36,7 @@ MODELS = [
     "chainGpProbabilityBest",
 ]
 redCmap = LinearSegmentedColormap.from_list("redCmap", ["#F97E7E","#cd2449","#770026","#171616"])
+catCmap = LinearSegmentedColormap.from_list("catCmap", ["#770026","#F97E7E","#a0c88a","#4e724c","#888ed1","#433D75","#cd2449"])
 
 # Should match trainModel.py
 TASK2_FOLDS = {
@@ -81,9 +83,9 @@ def compute_split_features(codes: list[dict], loadpath: Path) -> pd.DataFrame:
 
     split_features =  [
         featureRegistry.calculateMany(CACLUCALTE_FEATURES, code)
-        for code in builtCodes
+        for code in tqdm(builtCodes)
     ]
-    split_features_df = pd.DataFrame(split_features).drop(columns=["dpbr"])
+    split_features_df = pd.DataFrame(split_features).drop(columns=["dpbr"], errors="ignore")
     split_features_df["codeId"] = [str(code.codeId) for code in builtCodes]
     dpbr_raw = [
         decompDpbrFeatures(entry['dpbr'])
@@ -101,13 +103,14 @@ def compute_split_features(codes: list[dict], loadpath: Path) -> pd.DataFrame:
     return split_features_df
 
 
-def vis_codes(codes: list[dict], savepath: Path) -> None:
+def vis_codes(codes: list[dict], title, savepath: Path) -> None:
     code_df = pd.DataFrame(codes)
     code_df['ell'] = [s[0] for s in code_df['shape']]
     code_df['m'] = [s[1] for s in code_df['shape']]
     code_df['n'] = code_df.ell * code_df.m * 2
     ax = code_df.plot.scatter(x='ell', y='m', c='n', cmap=redCmap, title="Code shape distribution")
     ax.grid(True)
+    ax.set_title(title)
     export_fig(ax.get_figure(), savepath)
 
 
@@ -221,8 +224,6 @@ def vis_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, featureNames:
 
 def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str, ax):
     """Create a sample plot for indices of a cross-validation object."""
-    cmap_data = plt.cm.Paired
-    cmap_cv = redCmap
     lw = 30  # width of each line
 
     df = df.sort_values(by=[split_key, group_key, strata_key], axis=0).reset_index()
@@ -234,22 +235,22 @@ def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str
         c=[(ord(s) - 97) for s in df[split_key]],
         marker="_",
         lw=lw,
-        cmap=cmap_cv,
+        cmap=redCmap,
         vmin=-0,
         vmax=4,
     )
 
     # Plot the data classes and groups at the end
     ax.scatter(
-        df.index, [1.5] * len(df), c=[float(s) for s in df[strata_key]], marker="_", cmap=cmap_data, lw=lw
+        df.index, [1.5] * len(df), c=[float(s) for s in df[strata_key]], marker="_", cmap=redCmap, lw=lw
     )
 
     ax.scatter(
-        df.index, [2.5] * len(df), c=df[group_key], marker="_", cmap=cmap_data, lw=lw
+        df.index, [2.5] * len(df), c=df[group_key], marker="_", cmap=catCmap, lw=lw
     )
 
     # Formatting
-    yticklabels = [f"split: {split_key}", f"strata: {strata_key}", f"group: {group_key}"]
+    yticklabels = [f"split", f"target bin", f"group"]
     ax.set(
         yticks=np.arange(3) + 0.5,
         yticklabels=yticklabels,
@@ -261,14 +262,14 @@ def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str
     ax.set_title(split_key, fontsize=15)
 
 
-def vis_splits(splitDf: pd.DataFrame, task: int, savepath: Path):
+def vis_splits(splitDf: pd.DataFrame, splitNames: list[str], task: int, savepath: Path):
     print(splitDf.keys())
 
-    nSplits = len(splitDf.splitName.unique())
-    fig, axs = plt.subplots(1, nSplits, figsize=(nSplits * 6, 5))
-    for ax, split_key in zip(axs, splitDf.splitName.unique()):
+    nSplits = len(splitNames)
+    fig, axs = plt.subplots(nSplits, 1, figsize=(10, 3 * nSplits))
+    for ax, split_key in zip(axs, splitNames):
         plot_split(
-            splitDf[splitDf.splitName == split_key],
+            splitDf,
             split_key, f"target_{split_key}", "groupIndex",
             ax,
         )
@@ -584,7 +585,7 @@ def plot_basic_info(outDir: Path, task: int, clashesDf: pd.DataFrame, featuresDf
 
     vis_codes(
         codes, f"Task {task} code shape distribution",
-        filepath=outDir / f"task-{task}_code-shapes.png",
+        savepath=outDir / f"task-{task}_code-shapes.png",
     )
 
 
@@ -613,7 +614,9 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
 
         predData = extract_predictions(root, modelPath, task)
         vis_splits(
-            predData["splitDf"], task,
+            predData["splitDf"],
+            list(predData["predDf"].splitName.unique()),
+            task,
             outDir / f"task{task}_splits.png"
         )
         summary_eval_stats(

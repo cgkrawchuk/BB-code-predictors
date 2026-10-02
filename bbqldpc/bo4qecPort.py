@@ -96,6 +96,7 @@ class ChainCodeDataset(Dataset):
         #   x-y based construction ansatz here.
         self.X = np.stack([
             np.array([
+                *code["shape"],
                 *[p for point in code["a"] for p in point],
                 *[p for point in code["b"] for p in point],
             ])
