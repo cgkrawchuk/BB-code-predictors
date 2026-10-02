@@ -59,16 +59,18 @@ def buildBbDirect(ell: int, m: int, aSupport: Sequence[Point], bSupport: Sequenc
     return hx, hz, k
 
 
-def verifyBbMatrices(hx: np.ndarray, hz: np.ndarray, supportWeight: int | None = None) -> None:
+def verifyBbMatrices(hx: np.ndarray, hz: np.ndarray, supportWeightA: int | None = None, supportWeightB: int | None = None) -> None:
     if np.any((hx @ hz.T) & 1):
         raise AssertionError("css commutation failed")
-    if supportWeight is None:
+    if supportWeightA is None:
         return
-    checkWeight = 2 * supportWeight
-    qubitDegree = supportWeight
+    checkWeight = supportWeightA + supportWeightB
     if not np.all(hx.sum(axis=1) == checkWeight) or not np.all(hz.sum(axis=1) == checkWeight):
         raise AssertionError("unexpected check weight")
-    if not np.all(hx.sum(axis=0) == qubitDegree) or not np.all(hz.sum(axis=0) == qubitDegree):
+    if (
+            not np.all(np.isin(hx.sum(axis=0), [supportWeightA, supportWeightB]))
+            or not np.all(np.isin(hz.sum(axis=0), [supportWeightA, supportWeightB]))
+    ):
         raise AssertionError("unexpected qubit degree")
 
 
@@ -81,7 +83,7 @@ def buildBbCode(spec: BbCodeSpec, automorphisms: Sequence[Automorphism] | None =
         directHx, directHz, directK = buildBbDirect(spec.ell, spec.m, aSupport, bSupport)
         if not np.array_equal(hx, directHx) or not np.array_equal(hz, directHz) or k != directK:
             raise AssertionError("independent bb constructions disagree")
-        verifyBbMatrices(hx, hz, len(aSupport))
+        verifyBbMatrices(hx, hz, len(aSupport), len(bSupport))
     canonicalSupports = canonicalPair(spec.ell, spec.m, aSupport, bSupport, automorphisms)
     return BuiltBbCode(normalSpec, hx, hz, k, stableCodeId(spec.ell, spec.m, canonicalSupports), canonicalSupports)
 
