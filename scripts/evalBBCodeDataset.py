@@ -11,25 +11,14 @@ from plotFinalResults import compute_split_features, get_clashes_df, addDetailTo
 ERROR_RANGES = [0.0316227766, 0.075025]
 
 def importToSpec(spec: dict) -> dict:
-    # Pad with 0 if x and y polynomials not same length.
     aXCoeffs = np.nonzero(spec["aX"])[0].tolist()
     aYCoeffs = np.nonzero(spec["aY"])[0].tolist()
-    aSupport = [
-        (
-            aXCoeffs[i] if i < len(aXCoeffs) else 0,
-            aYCoeffs[i] if i < len(aYCoeffs) else 0,
-        )
-        for i in range(max(len(aXCoeffs), len(aYCoeffs)))
-    ]
+    aSupport = tuple({(x, 0) for x in aXCoeffs} ^ {(0, y) for y in aYCoeffs})
+
     bXCoeffs = np.nonzero(spec["bX"])[0].tolist()
     bYCoeffs = np.nonzero(spec["bY"])[0].tolist()
-    bSupport =[
-        (
-            bXCoeffs[i] if i < len(bXCoeffs) else 0,
-            bYCoeffs[i] if i < len(bYCoeffs) else 0,
-        )
-        for i in range(max(len(bXCoeffs), len(bYCoeffs)))
-    ]
+    bSupport = tuple({(x, 0) for x in bXCoeffs} ^ {(0, y) for y in bYCoeffs})
+
     return BbCodeSpec(
         ell=spec["l"],
         m=spec["m"],
@@ -40,11 +29,13 @@ def importToSpec(spec: dict) -> dict:
 
 
 SHAPES = [
-    (3,27),
-    (12, 6),
+    # (3, 27),
+    # (12, 6),
     (15, 3),
     (21, 18),
 ]
+MAX_ITEMS = 10000
+
 
 # Relative to this file:
 LOADPATH = Path(__file__).parent.parent / "bbCodesDataset/"
@@ -62,12 +53,17 @@ def main():
                 with open(file, "r") as f:
                     entries = [json.loads(line) for line in f]
                     all_entries.extend(entries)
+                if len(all_entries) > MAX_ITEMS:
+                    break
             except Exception as e:
                 pass
                 # print("failed to load file", file, e)
+
+        all_entries = all_entries[:MAX_ITEMS]
         print("Loaded", len(all_entries), "entries", all_entries[0])
 
         codes = [importToSpec(entry) for entry in all_entries]
+        codes = [c for c in codes if len(c["a"])>0 and len(c["b"])>0]
         featuersPath = DATASET_PATH / f"splitFeatures_{task}.npz"
 
         featuresDf = compute_split_features(codes, featuersPath)
@@ -97,3 +93,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+"""
+python scripts/evalBBCodeDataset.py
+"""
