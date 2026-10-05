@@ -54,7 +54,7 @@ CLASH_FEATURE_NAMES = [
     "scalar", "tanner", "power", # Exact
     "XTokenDist", "XTokenCov", # Cross Summary
     "powerA", "powerB", "minAB", "maxAB", "Hx", "Hz", # dpbr
-    "pw2", "expansion18"
+    "pw2", "expansion18", "chain"
 ]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact

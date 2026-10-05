@@ -11,25 +11,16 @@ from plotFinalResults import compute_split_features, get_clashes_df, addDetailTo
 ERROR_RANGES = [0.0316227766, 0.075025]
 
 def importToSpec(spec: dict) -> dict:
-    # Pad with 0 if x and y polynomials not same length.
     aXCoeffs = np.nonzero(spec["aX"])[0].tolist()
     aYCoeffs = np.nonzero(spec["aY"])[0].tolist()
-    aSupport = [
-        (
-            aXCoeffs[i] if i < len(aXCoeffs) else 0,
-            aYCoeffs[i] if i < len(aYCoeffs) else 0,
-        )
-        for i in range(max(len(aXCoeffs), len(aYCoeffs)))
-    ]
+    aSupport = [(i, 0) for i, x in enumerate(aXCoeffs) if x>0] + [(0, i) for i, y in enumerate(aYCoeffs) if y>0]
+    aSupport = list(set(aSupport))
+
     bXCoeffs = np.nonzero(spec["bX"])[0].tolist()
     bYCoeffs = np.nonzero(spec["bY"])[0].tolist()
-    bSupport =[
-        (
-            bXCoeffs[i] if i < len(bXCoeffs) else 0,
-            bYCoeffs[i] if i < len(bYCoeffs) else 0,
-        )
-        for i in range(max(len(bXCoeffs), len(bYCoeffs)))
-    ]
+    bSupport = [(i, 0) for i, x in enumerate(bXCoeffs) if x>0] + [(0, i) for i, y in enumerate(bYCoeffs) if y>0]
+    bSupport = list(set(bSupport))
+
     return BbCodeSpec(
         ell=spec["l"],
         m=spec["m"],
@@ -40,11 +31,13 @@ def importToSpec(spec: dict) -> dict:
 
 
 SHAPES = [
-    (3,27),
+    (3, 27),
     (12, 6),
     (15, 3),
     (21, 18),
 ]
+MAX_ITEMS = 10000
+
 
 # Relative to this file:
 LOADPATH = Path(__file__).parent.parent / "bbCodesDataset/"
@@ -62,9 +55,13 @@ def main():
                 with open(file, "r") as f:
                     entries = [json.loads(line) for line in f]
                     all_entries.extend(entries)
+                if len(all_entries) > MAX_ITEMS:
+                    break
             except Exception as e:
                 pass
                 # print("failed to load file", file, e)
+
+        all_entries = all_entries[:MAX_ITEMS]
         print("Loaded", len(all_entries), "entries", all_entries[0])
 
         codes = [importToSpec(entry) for entry in all_entries]
@@ -97,3 +94,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+"""
+python scripts/evalBBCodeDataset.py
+"""
