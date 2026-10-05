@@ -15,7 +15,8 @@ import matplotlib.pyplot as plt
 
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
+from sklearn.preprocessing import StandardScaler
 
 import gpytorch
 from gpytorch.mlls import ExactMarginalLogLikelihood
@@ -58,12 +59,12 @@ class Encoder():
     def encode(self,x):
         # x: B views
         encs = []
-        for i in x:
+        for index, i in enumerate(x):
             try:
                 e = self.encode_single(i)
                 encs.append(e)
             except Exception as e:
-                print(e)
+                raise ValueError(f"Failed to encode sample {index}") from e
         return encs
 
 
@@ -97,6 +98,7 @@ class ChainCodeDataset(Dataset):
         #   x-y based construction ansatz here.
         self.X = np.stack([
             np.array([
+                *code["shape"],
                 *[p for point in code["a"] for p in point],
                 *[p for point in code["b"] for p in point],
             ])
@@ -111,7 +113,7 @@ class ChainCodeDataset(Dataset):
         return self.convertedCodes[idx], (self.targets[idx] if self.targets is not None else 0)
 
 
-def getChainEmbedder(configPath: Path) -> tuple[Encoder, ChainComplexEmbedder]:
+def getChainEmbedder(configPath: Path, *, dropout: float | None = None) -> tuple[Encoder, ChainComplexEmbedder]:
     conf = json.load(open(configPath))
 
     embedder = ChainComplexEmbedder(
@@ -120,10 +122,10 @@ def getChainEmbedder(configPath: Path) -> tuple[Encoder, ChainComplexEmbedder]:
         num_layers=conf.get("num_layers", 4),  # you can tune
         view_aggr=conf.get("view_aggr", "sum"),
         num_bases=conf.get("num_bases", 4),  # basis decomposition for relation weights
-        norm="sym",
+        norm=conf.get("norm", "sym"),
         residual=conf.get("residual", True),
         self_loop=conf.get("self_loop", False),
-        dropout=conf.get("dropout", 0.1),
+        dropout=conf.get("dropout", 0.1) if dropout is None else dropout,
     )
     encoder = Encoder(conf["viewsInfo"])
 
@@ -147,16 +149,16 @@ class GaussianProcess_QEC(gpytorch.models.ExactGP):
                  mean: str = 'constant',
                  mean_input: int = 64,
                  device=torch.device('cpu'),
-                 code_dict: dict = {},
+                 code_dict: dict | None = None,
     ):
-        # train_y must be 1D for ExactGP; we'll squeeze in caller
-        super().__init__(train_x, train_y.squeeze(), likelihood)
+        # Keep the sample axis, including for a single training example.
+        super().__init__(train_x, train_y.reshape(-1), likelihood)
         self.encoder = encoder            # Python callable (non-differentiable wrt X)
         self.embed = embedding            # nn.Module on device
         self.embed.to(device)
 
         # todo: for now assume we've seen all the relevant codes
-        self.code_dict = code_dict
+        self.code_dict = {} if code_dict is None else code_dict
 
         d_model = next(self.embed.parameters()).shape[-1] if hasattr(self.embed, 'parameters') else 128
         d_model = getattr(self.embed, 'd_model', d_model)
@@ -215,7 +217,7 @@ class GaussianProcess_QEC(gpytorch.models.ExactGP):
 
         mean_x = self.mean_module(z)
         covar_x = self.covar_module(z)
-        return MultivariateNormal(mean_x, covariance_matrix=covar_x.double())
+        return MultivariateNormal(mean_x, covariance_matrix=covar_x)
 
     def posterior(self, X: torch.Tensor):
         self.eval(); self.likelihood.eval()
@@ -224,8 +226,17 @@ class GaussianProcess_QEC(gpytorch.models.ExactGP):
             return self.likelihood(self(X))
 
 
-def show_results(model, data_loader, encoder: Encoder, device: torch.device, desc: str):
+@torch.no_grad()
+def show_results(model, data_loader, encoder: Encoder, device: torch.device, desc: str, outputDir: Path = Path("temp")):
+    was_training = model.training
     model.eval()
+    try:
+        return _show_results(model, data_loader, encoder, device, desc, outputDir)
+    finally:
+        model.train(was_training)
+
+
+def _show_results(model, data_loader, encoder, device, desc, outputDir):
 
     mse_sum = 0.0
     n_total = 0
@@ -262,7 +273,9 @@ def show_results(model, data_loader, encoder: Encoder, device: torch.device, des
     plt.legend()
     plt.grid(True)
     plt.tight_layout()
-    plt.savefig(f"./temp/train_gp_{desc}")
+    outputDir.mkdir(parents=True, exist_ok=True)
+    plt.savefig(outputDir / f"train_gp_{desc}.png")
+    plt.close()
 
     # Metrics
     mse = mse_sum / n_total
@@ -270,8 +283,9 @@ def show_results(model, data_loader, encoder: Encoder, device: torch.device, des
     nMSE = mse / (var_y + 1e-12)
     R2 = 1.0 - nMSE
 
-    print(f"Test MSE: {mse:.6f}")
+    print(f"MSE: {mse:.6f}")
     print(f"R² Score: {R2:.4f}")
+    return {"mse": mse, "r2": R2}
 
 
 def set_all_seeds(seed: int = 42):
@@ -289,10 +303,14 @@ def custom_collate(batch: list[tuple]) -> tuple[list, torch.Tensor]:
     return list(xs), torch.tensor(ys, dtype=torch.float32)
 
 
-def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
+def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int, *, epochs: int = 200) -> dict:
     set_all_seeds(seed)
 
     fullDataset = ChainCodeDataset(codesPath, taskDir, logTarget)
+
+    # Rescale targets
+    # scaler = StandardScaler().fit(logTarget[trainIndices].reshape(-1, 1))
+    # fullDataset.targets = scaler.transform(fullDataset.targets.reshape(-1, 1)).reshape(-1)
 
     encoder, embedder = getChainEmbedder(configPath)
 
@@ -304,21 +322,22 @@ def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarge
 
     # split datasets
     trainLoader = DataLoader(
-        list(zip(*fullDataset[trainIndices])),
-        batch_size=16, shuffle=False, collate_fn=custom_collate
+        Subset(fullDataset, trainIndices),
+        batch_size=8, shuffle=True, collate_fn=custom_collate
     )
     validLoader = DataLoader(
-        list(zip(*fullDataset[validIndices])),
-        batch_size=32, collate_fn=custom_collate
+        Subset(fullDataset, validIndices),
+        batch_size=8, collate_fn=custom_collate
     )
 
     criterion = LogCoshLoss()
+    # criterion = torch.nn.MSELoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
 
     model.train()
     history = []
-    epochs = 200
     for epoch in range(epochs):
+        model.train()
         total_loss = 0.0
         for x_batch, y_batch in trainLoader:
             sample_views_list = encoder.encode(x_batch)  # DO NOT .to(device); it's a list of dicts
@@ -330,37 +349,57 @@ def fitChainEmbedding(configPath: Path, codesPath: Path, taskDir: Path, logTarge
             loss.backward()
             optimizer.step()
 
-            total_loss += loss.item()
+            total_loss += loss.item() * len(y_batch)
 
-        avg = total_loss / len(trainLoader)
+        avg = total_loss / len(trainLoader.dataset)
         history.append(avg)
         if epoch % 25 == 0 and epoch >= 1:
-            show_results(model, validLoader, encoder, device, desc=f"ep{epoch}")
+            show_results(model, trainLoader, encoder, device, desc=f"train_ep{epoch}", outputDir=taskDir / "training_plots")
+            show_results(model, validLoader, encoder, device, desc=f"valid_ep{epoch}", outputDir=taskDir / "training_plots")
         print(f"Epoch {epoch + 1:>3d} | Loss: {avg:.6f}")
+
+    # vis training
+    plt.figure()
+    plt.plot(history)
+    plt.xlabel("iter"); plt.ylabel("Mean loss")
+    plt.title("MLP training curve")
+    plt.grid(True); plt.tight_layout()
+    plotDir = taskDir / "training_plots"
+    plotDir.mkdir(parents=True, exist_ok=True)
+    plt.savefig(plotDir / "trained_chainMLP_loss.png")
+    plt.close()
 
     return {
         "model": model,
         "encoder": encoder,
         "embedder": embedder,
+        "training_loss": history,
+        # "scaler": scaler
     }
 
 
-def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int, *, epochs: int = 200) -> dict:
+    set_all_seeds(seed)
+    device = torch.device("cpu")
+    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Convert codes into correct format
     fullDataset = ChainCodeDataset(codesPath, taskDir, logTarget)
 
+    # Rescale targets
+    # scaler = StandardScaler().fit(logTarget[trainIndices].reshape(-1, 1))
+    # fullDataset.targets = scaler.transform(fullDataset.targets.reshape(-1, 1)).reshape(-1)
+
     # Build the GP model
-    encoder, embedder = getChainEmbedder(configPath)
+    # Exact GP training and posterior conditioning must use the same embedding.
+    encoder, embedder = getChainEmbedder(configPath, dropout=0.0)
     base = MaternKernel(nu=1.5, ard_num_dims=embedder.d_model)
     kernel = ScaleKernel(base)
     likelihood = gpytorch.likelihoods.GaussianLikelihood().to(device)
 
     # Extract the prior data
-    trainX = torch.as_tensor(fullDataset.X[trainIndices])
-    trainCodes = fullDataset.convertedCodes[trainIndices]
-    trainY = torch.as_tensor(fullDataset.targets[trainIndices]).to(device)
+    trainX = torch.as_tensor(fullDataset.X[trainIndices], dtype=torch.float32, device=device)
+    trainY = torch.as_tensor(fullDataset.targets[trainIndices], dtype=torch.float32, device=device)
 
     model = GaussianProcess_QEC(
         trainX,
@@ -371,11 +410,12 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
         embedding=embedder,
         mean="linear",
         mean_input=embedder.d_model,
+        device=device,
         code_dict={
             tuple(x.tolist()): code
             for x,code in zip(torch.as_tensor(fullDataset.X), fullDataset.convertedCodes)
         }
-    )
+    ).to(device)
 
     # Training
     model.train()
@@ -395,7 +435,6 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
 
     mll = ExactMarginalLogLikelihood(model.likelihood, model)
     history = []
-    epochs = 200
     for i in range(epochs):
         optimizer.zero_grad()
         output = model(trainX)            # MVN over latent f
@@ -404,7 +443,7 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
         optimizer.step()
         history.append(loss.item())
 
-        if (i+1) % max(1, epochs//10) == 0:
+        if (i+1) % max(1, epochs//100) == 0:
             print(f"[{i+1:>4d}/{epochs}] nll={loss.item():.4f}, "
                   f"noise={model.likelihood.noise.item():.3e}")
 
@@ -414,37 +453,48 @@ def fitChainGP(configPath: Path, codesPath: Path, taskDir: Path, logTarget: np.n
     plt.xlabel("iter"); plt.ylabel("Neg. MLL")
     plt.title("GP training curve")
     plt.grid(True); plt.tight_layout()
-    plt.show()
+    plotDir = taskDir / "training_plots"
+    plotDir.mkdir(parents=True, exist_ok=True)
+    plt.savefig(plotDir / "trained_chainGp_loss.png")
+    plt.close()
 
     return {
         "model": model,
         "encoder": encoder,
         "embedder": embedder,
+        "training_loss": history,
+        # "scaler": scaler,
     }
 
 
 def evalChainGP(modelState: dict, codesPath: Path, taskDir: Path) -> tuple[np.ndarray, np.ndarray]:
     model = modelState["model"]
+    # scaler = modelState["scaler"]
     fullDataset = ChainCodeDataset(codesPath, taskDir, targets=None)
-    testX = torch.as_tensor(fullDataset.X, dtype=torch.float32)
+    if model.train_inputs[0].shape[-1] != fullDataset.X.shape[-1]:
+        raise ValueError("Saved GP uses legacy code keys without lattice shape; retrain chainGp.")
+    testX = torch.as_tensor(fullDataset.X, dtype=model.train_inputs[0].dtype, device=model.train_inputs[0].device)
 
     # update the code embedding dict:
     model.code_dict.update({
         tuple(x.tolist()): code
         for x,code in zip(testX, fullDataset.convertedCodes)
     })
+    model.prediction_strategy = None  # code lookups may have changed since the last posterior
 
     # predictive distribution of y (test predictive)
     pred = model.posterior(testX)   # MultivariateNormal over y|X
     mean = pred.mean
+    # descaled = scaler.inverse_transform(mean)
     var  = pred.variance
 
-    return mean.detach().numpy(), var.detach().numpy()
+    return mean.detach().cpu().numpy(), var.detach().cpu().numpy()
 
 
 def evalChainMLP(modelState: dict, codesPath: Path, taskDir: Path) -> np.ndarray:
     model = modelState["model"]
     encoder = modelState["encoder"]
+    # scaler = modelState["scaler"]
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     fullDataset = ChainCodeDataset(codesPath, taskDir, targets=None)
@@ -458,6 +508,8 @@ def evalChainMLP(modelState: dict, codesPath: Path, taskDir: Path) -> np.ndarray
         for x_batch, y_batch in loader:
             sample_views_list = encoder.encode(x_batch)  # DO NOT .to(device); it's a list of dicts
             pred = model(sample_views_list)  # (B,1)
+            # descaled = scaler.inverse_transform(pred)
+            # all_preds.append(torch.as_tensor(descaled))
             all_preds.append(pred)
 
-    return torch.cat(all_preds, dim=0).squeeze().detach().numpy()
+    return torch.cat(all_preds, dim=0).reshape(-1).detach().cpu().numpy()

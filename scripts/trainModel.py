@@ -8,6 +8,7 @@ faulthandler.enable()
 import argparse
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 import sys
 
@@ -267,7 +268,7 @@ def fitTask3ChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: n
     }
 
 
-def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Path, modelName: str, foldName: str, splitName: str) -> None:
+def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Path, modelName: str, foldName: str, splitName: str, epochs: int = 200) -> None:
     manifest = json.load(open(taskDirectory / "dataset.json"))
     data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
@@ -295,6 +296,7 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
         foldOutput = outputDirectory / f"fold{fold}" / f"split{splitName}"
         foldOutput.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().timestamp()
         for mName in requested:
             if mName == "legacyChainGp":
                 # Sometimes saving might not return a nested array
@@ -303,7 +305,7 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     modelData = np.stack(modelData)
 
                 state = fitTask2ChainGp(modelData, logTarget, train, valid, SEED_BASE + foldIndex)
-                joblib.dump(state, foldOutput / "legacyChainGp.joblib", compress=3)
+                joblib.dump(state, foldOutput / f"legacyChainGp_{timestamp}.joblib", compress=3)
 
             if mName == "chainMLP":
                 state = fitChainEmbedding(
@@ -313,8 +315,9 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     logTarget,
                     train, valid,
                     SEED_BASE + foldIndex,
+                    epochs=epochs,
                 )
-                joblib.dump(state, foldOutput / "chainMLP.joblib", compress=3)
+                joblib.dump(state, foldOutput / f"chainMLP_{timestamp}.joblib", compress=3)
 
             if mName == "chainGp":
                 state = fitChainGP(
@@ -324,8 +327,9 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     logTarget,
                     train, valid,
                     SEED_BASE + foldIndex,
+                    epochs=epochs,
                 )
-                joblib.dump(state, foldOutput / "chainGp.joblib", compress=3)
+                joblib.dump(state, foldOutput / f"chainGp_{timestamp}.joblib", compress=3)
 
             if mName == "dpbr":
                 featuresPath = manifest["dpbrFeatures"][splitName]
@@ -350,10 +354,9 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     model = xgboostRegressor(SEED_BASE + foldIndex + 20*i)
                     model.fit(
                         modelData[train], logTarget[train],
-                        eval_set=list(zip(modelData[valid], logTarget[valid])),
                         verbose=10
                     )
-                    joblib.dump(model, foldOutput / f"{mName}{i}.joblib", compress=3)
+                    joblib.dump(model, foldOutput / f"{mName}{i}_{timestamp}.joblib", compress=3)
                     models.append(model)
 
                 # MSE
@@ -362,7 +365,9 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     for model in models
                 ]
                 bestModel = models[np.argmin(loss)]
-                joblib.dump(bestModel, foldOutput / f"{mName}.joblib", compress=3)
+                joblib.dump(bestModel, foldOutput / f"{mName}_{timestamp}.joblib", compress=3)
+
+            print("Trained", mName)
 
         card = {
             "schemaVersion": 2,
@@ -454,15 +459,18 @@ def main() -> None:
     parser.add_argument("taskDirectory", type=Path)
     parser.add_argument("--model", choices=(
         "all", "exactXgboost", "pw2Xgboost",
-        "chainGp", "legacyChainGP", "chainMLP", "chainGpProbabilityBest",
+        "chainGp", "legacyChainGp", "chainMLP", "chainGpProbabilityBest",
         "sdmix4", "dpbr"
     ), default="all")
     parser.add_argument("--fold", choices=(tuple(TASK2_FOLDS.keys()) + ("all",)), default="all")
     parser.add_argument("--splitName", type=str)
+    parser.add_argument("--epochs", type=int, default=200, help="Training epochs for chainMLP and chainGp")
     parser.add_argument("--scope", choices=("replay", "prospective"), default="replay")
     parser.add_argument("--task2Dataset", type=Path, default=repository / "datasets" / "task2")
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()
+    if arguments.epochs < 1:
+        parser.error("--epochs must be positive")
     manifest = json.loads((arguments.taskDirectory / "dataset.json").read_text())
     if manifest.get("schemaVersion") != 3:
         raise ValueError("trainModel.py now expects one of the final schema-version-3 datasets")
@@ -476,7 +484,8 @@ def main() -> None:
             arguments.output,
             modelName=arguments.model,
             foldName=arguments.fold,
-            splitName=arguments.splitName
+            splitName=arguments.splitName,
+            epochs=arguments.epochs,
         )
     elif task == 3:
         if arguments.model in ("chainGp",):
@@ -501,6 +510,7 @@ if __name__ == "__main__":
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape'
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape'
 
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model chainMLP
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model chainGp
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model chainMLP
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model chainGp
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model all
 """
