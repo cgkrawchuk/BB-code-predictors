@@ -112,6 +112,13 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
     targetValues = np.asarray(target, dtype=float)
     scoreValues = np.asarray(score, dtype=float)
     groupValues = np.asarray(groups)
+
+    # MSE and R2
+    mse = np.mean((targetValues - scoreValues) ** 2)
+    ssRes = np.sum((targetValues - scoreValues) ** 2)
+    ssTot = np.sum((targetValues - np.mean(targetValues)) ** 2)
+    r2 = 1 - ssRes / ssTot if ssTot > 0 else 'nan'
+
     hits = 0
     topThree = 0
     regrets: list[float] = []
@@ -143,6 +150,8 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
         "maxSureness": float(np.max(sureness)) if sureness else float("nan"),
         "minSureness": float(np.min(sureness)) if sureness else float("nan"),
         "regretAbove0.01": int(np.sum(np.asarray(regrets) > 0.01)),
+        "MSE": mse,
+        "R2": r2,
         "fullRegret": regrets,
         "fullSureness": sureness,
         "fullCorrectHit": hits,

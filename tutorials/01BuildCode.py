@@ -51,7 +51,7 @@ hx, hz, k = buildBbMatrices(spec.ell, spec.m, spec.aSupport, spec.bSupport)
 hxDirect, hzDirect, kDirect = buildBbDirect(spec.ell, spec.m, spec.aSupport, spec.bSupport)
 
 # very css commutation and degree checks
-verifyBbMatrices(hx, hz, supportWeight=3)
+verifyBbMatrices(hx, hz, supportWeightA=3, supportWeightB=3)
 
 #  code object
 code = buildBbCode(spec)

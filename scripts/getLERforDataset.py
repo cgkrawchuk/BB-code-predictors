@@ -11,15 +11,12 @@ from bbqldpc import BbCodeSpec, buildBbCode, DatasetConfig, DecoderConfig, LerRe
 
 def saveDpbrFeatures(lerResults: list[dict] | list[LerResult], savepath: Path):
     if isinstance(lerResults[0], LerResult):
-        features = {
-            k: np.stack([r.arrays[k] for r in lerResults])
-            for k in lerResults[0].arrays.keys()
-        }
-    else:
-        features = {
-            k: np.stack([["rarrays"][k] for r in lerResults])
-            for k in lerResults[0]["arrays"].keys()
-        }
+        lerResults = [r.toDict() for r in lerResults]
+
+    features = {
+        k: np.stack([r["arrays"][k] for r in lerResults])
+        for k in lerResults[0]["arrays"].keys()
+    }
     summaryFeatures = {
         k: np.stack([r[k] for r in lerResults])
         for k in [
@@ -34,8 +31,16 @@ def saveDpbrFeatures(lerResults: list[dict] | list[LerResult], savepath: Path):
     }
     features.update({
         "f": summaryFeatures["fallbackCount"] / summaryFeatures["trials"],
-        "q": summaryFeatures["failureAfterFallbackCount"] / summaryFeatures["fallbackCount"],
-        "b": summaryFeatures["failureBpConvergedCount"] / (summaryFeatures["trials"] - summaryFeatures["fallbackCount"]),
+        "q": np.where(
+            summaryFeatures["fallbackCount"] > 0,
+            summaryFeatures["failureAfterFallbackCount"] / summaryFeatures["fallbackCount"],
+            0,
+        ),
+        "b": np.where(
+            (summaryFeatures["trials"] - summaryFeatures["fallbackCount"]) > 0,
+            summaryFeatures["failureBpConvergedCount"] / (summaryFeatures["trials"] - summaryFeatures["fallbackCount"]),
+            0,
+        ),
         "ler": summaryFeatures["ler"],
     })
 
@@ -63,6 +68,7 @@ def main() -> None:
     parser.add_argument("--output", required=True)
     parser.add_argument("--wheel")
     parser.add_argument("--codepath")
+    parser.add_argument("--dpbr_only", default=False, action="store_true")
     arguments = parser.parse_args()
     raw = json.loads(Path(arguments.config).read_text())
 
@@ -86,13 +92,19 @@ def main() -> None:
     )
 
     savePath = Path(arguments.output) / f'LER_{decoderConfig.digest()}.json'
-    lerResults = evaluateDatasetLer(codes, config)
-    with open(savePath, "w") as f:
-        json.dump({
-            "result": [r.toDict() for r in lerResults],
-            "graph_id": [code.codeId for code in codes],
-            "config": asdict(decoderConfig),
-        }, f, indent=4, sort_keys=True)
+
+    if arguments.dpbr_only:
+        with open(savePath, "r") as f:
+            allLerResults = json.load(f)
+            lerResults = allLerResults["result"]
+    else:
+        lerResults = evaluateDatasetLer(codes, config)
+        with open(savePath, "w") as f:
+            json.dump({
+                "result": [r.toDict() for r in lerResults],
+                "graph_id": [code.codeId for code in codes],
+                "config": asdict(decoderConfig),
+            }, f, indent=4, sort_keys=True)
 
     saveDpbrFeatures(lerResults, Path(arguments.output) / f'LER_{decoderConfig.digest()}.npz')
     print(savePath)

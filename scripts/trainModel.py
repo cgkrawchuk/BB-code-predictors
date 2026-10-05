@@ -24,6 +24,7 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRanker, XGBRegressor
 
 from bbqldpc import BuiltBbCode
+from bbqldpc.evaluation import meanWithinGroupSpearman
 from bbqldpc.bo4qecPort import fitChainEmbedding, fitChainGP
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -130,8 +131,8 @@ def xgboostRegressor(seed: int, parameters: dict = EXACT_PARAMETERS) -> XGBRegre
     return XGBRegressor(**parameters, random_state=int(seed))
 
 
-def xgboostRanker(seed: int) -> XGBRanker:
-    return XGBRanker(**SDMIX_RANK_PARAMETERS, random_state=int(seed))
+def xgboostRanker(seed: int, parameters: dict = SDMIX_RANK_PARAMETERS) -> XGBRanker:
+    return XGBRanker(**parameters, random_state=int(seed))
 
 
 def topThreeRelevance(target: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -164,7 +165,7 @@ def fitSdMix4(exact: np.ndarray, expansion: np.ndarray, target: np.ndarray, rele
             verbose=False
         )
         exactModels.append(exactModel)
-        expansionModel = xgboostRanker(seed)
+        expansionModel = xgboostRanker(seed, SDMIX_RANK_PARAMETERS)
         expansionModel.fit(
             combined[train, :], relevance[train], qid=groups[train],
             verbose=False
@@ -183,11 +184,8 @@ def fitSdMix4(exact: np.ndarray, expansion: np.ndarray, target: np.ndarray, rele
     }
 
 
-def fitTask2ChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
+def fitLegacyChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
     values = np.asarray(features, dtype=np.float32)
-
-    # todo: add graph embedding to obtain latent space.
-
     selectionScaler = StandardScaler().fit(values[trainIndices])
     selectionStandard = selectionScaler.transform(values)
     components = min(24, len(trainIndices) - 1, selectionStandard.shape[1])
@@ -197,8 +195,8 @@ def fitTask2ChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: n
     selectionResidual = logTarget[trainIndices] - selectionMean.predict(selectionCompressed[trainIndices])
     amplitude = max(float(np.var(selectionResidual)), 1e-4)
     candidates = []
-    for lengthScale in (0.3, 1.0, 3.0, 10.0):
-        for noise in (1e-3, 1e-2, 1e-1):
+    for lengthScale in (0.1, 0.3, 1.0, 3.0, 10.0):
+        for noise in (1e-4, 1e-3, 1e-2, 1e-1):
             kernel = ConstantKernel(amplitude, constant_value_bounds="fixed") * Matern(length_scale=lengthScale, length_scale_bounds="fixed", nu=2.5) + WhiteKernel(noise, noise_level_bounds="fixed")
             gp = GaussianProcessRegressor(kernel=kernel, alpha=1e-6, normalize_y=False, optimizer=None, random_state=seed).fit(selectionCompressed[trainIndices], selectionResidual)
             residual, standardDeviation = gp.predict(selectionCompressed[validIndices], return_std=True)
@@ -230,48 +228,14 @@ def fitTask2ChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: n
     }
 
 
-def fitTask3ChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int = 20260818) -> dict:
-    # TODO: Only difference from task 2 appears to be a larger param sweep and no pca?
-    values = np.asarray(features, dtype=np.float32)
-    selectionScaler = StandardScaler().fit(values[trainIndices])
-    selectionFeatures = selectionScaler.transform(values)
-    selectionMean = Ridge(alpha=1.0).fit(selectionFeatures[trainIndices], logTarget[trainIndices])
-    selectionResidual = logTarget[trainIndices] - selectionMean.predict(selectionFeatures[trainIndices])
-    amplitude = max(float(np.var(selectionResidual)), 1e-4)
-    candidates = []
-    for lengthScale in (0.1, 0.3, 1.0, 3.0, 10.0):
-        for noise in (1e-4, 1e-3, 1e-2, 1e-1):
-            kernel = ConstantKernel(amplitude, constant_value_bounds="fixed") * Matern(length_scale=lengthScale, length_scale_bounds="fixed", nu=2.5) + WhiteKernel(noise, noise_level_bounds="fixed")
-            gp = GaussianProcessRegressor(kernel=kernel, alpha=1e-6, normalize_y=False, optimizer=None, random_state=seed).fit(selectionFeatures[trainIndices], selectionResidual)
-            residual, standardDeviation = gp.predict(selectionFeatures[validIndices], return_std=True)
-            mean = selectionMean.predict(selectionFeatures[validIndices]) + residual
-            standardDeviation = np.clip(standardDeviation, 1e-6, None)
-            nll = float(np.mean(0.5 * np.log(2.0 * math.pi * standardDeviation ** 2) + 0.5 * ((logTarget[validIndices] - mean) / standardDeviation) ** 2))
-            candidates.append({"lengthScale": lengthScale, "noise": noise, "validationNll": nll})
-    selected = min(candidates, key=lambda row: row["validationNll"])
-    scaler = StandardScaler().fit(values[trainIndices])
-    standard = scaler.transform(values)
-    meanModel = Ridge(alpha=1.0).fit(standard[trainIndices], logTarget[trainIndices])
-    residual = logTarget[trainIndices] - meanModel.predict(standard[trainIndices])
-    amplitude = max(float(np.var(residual)), 1e-4)
-    kernel = ConstantKernel(
-        amplitude, constant_value_bounds="fixed"
-    ) * Matern(
-        length_scale=selected["lengthScale"], length_scale_bounds="fixed", nu=2.5
-    ) + WhiteKernel(selected["noise"], noise_level_bounds="fixed")
-    gp = GaussianProcessRegressor(
-        kernel=kernel, alpha=1e-6, normalize_y=False, optimizer=None, random_state=seed
-    ).fit(standard[trainIndices], residual)
-    return {
-        "scaler": scaler, "linear_mean": meanModel, "gp": gp,
-        "selected_hyperparameters": selected, "validation_candidates": candidates,
-    }
-
 
 def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Path, modelName: str, foldName: str, splitName: str, epochs: int = 200) -> None:
     manifest = json.load(open(taskDirectory / "dataset.json"))
+    codes = json.load(open(datasetDirectory / manifest["codes"]))
     data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
+
+    groupNames = np.asarray([f"{c["shape"][0]}x{c["shape"][1]}" for c in codes["codes"]])
 
     if splitName not in splits:
         print(list(splits.keys()))
@@ -281,7 +245,12 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
         raise ValueError(f"Fold {foldName} not found for task 2 dataset.")
 
     foldNames = [foldName] if foldName != 'all' else list(TASK2_FOLDS.keys())
-    requested = ("exactXgboost", "pw2Xgboost", "chainGp", "dpbr") if modelName == "all" else (modelName,)
+    requested = (
+        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "chainGp", "chainMLP", "legacyChainGp", "dpbr")
+        if modelName == "all" else
+        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "legacyChainGp", "dpbr")
+        if modelName == "nonBo" else (modelName,)
+    )
 
     target = splits[f"target_{splitName}"]
     logTarget = np.log(np.clip(target, 1e-12, None))
@@ -304,9 +273,8 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                 if modelData.dtype == "object":
                     modelData = np.stack(modelData)
 
-                state = fitTask2ChainGp(modelData, logTarget, train, valid, SEED_BASE + foldIndex)
-                joblib.dump(state, foldOutput / f"legacyChainGp_{timestamp}.joblib", compress=3)
-
+                state = fitLegacyChainGp(modelData, logTarget, train, valid, SEED_BASE + foldIndex)
+                joblib.dump(state, foldOutput / "legacyChainGp.joblib", compress=3)
             if mName == "chainMLP":
                 state = fitChainEmbedding(
                     taskDirectory / "chainConfig.json",
@@ -341,8 +309,8 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     foldOutput / mName,
                 )
 
-            if mName in ["exactXgboost", "pw2Xgboost"]:
-                data_key = "exact" if mName == "exactXgboost" else "pw2"
+            if mName in ["exactXgboost", "pw2Xgboost", "crossSummaryXgboost"]:
+                data_key = mName.split('Xgboost')[0]
                 # Sometimes saving might not return a nested array
                 modelData = data[data_key]
                 if modelData.dtype == "object":
@@ -360,14 +328,24 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     models.append(model)
 
                 # MSE
-                loss = [
-                    np.mean(np.square(model.predict(modelData[valid]) - logTarget[valid]))
+                predictedValid = [
+                    model.predict(modelData[valid])
                     for model in models
                 ]
-                bestModel = models[np.argmin(loss)]
-                joblib.dump(bestModel, foldOutput / f"{mName}_{timestamp}.joblib", compress=3)
-
-            print("Trained", mName)
+                mse = [
+                    np.mean(np.square(pred - logTarget[valid]))
+                    for pred in predictedValid
+                ]
+                # Spearman
+                spearman = [
+                    meanWithinGroupSpearman(target[valid], np.exp(pred), groupNames[valid])
+                    for pred in predictedValid
+                ]
+                print("Best of 5", mName)
+                print(list(zip(range(5), mse, spearman)))
+                bestModel = models[np.argmin(spearman)]
+                joblib.dump(bestModel, foldOutput / f"{mName}.joblib", compress=3)
+            print("trained", mName)
 
         card = {
             "schemaVersion": 2,
@@ -378,7 +356,6 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
             "testSplits": list(testSplits),
             "validationSplit": validationSplit,
             "target": "log smoothed LER",
-
         }
         (foldOutput / "MODEL_CARD.json").write_text(json.dumps(card, indent=2, sort_keys=True) + "\n")
         print(foldOutput)
@@ -397,7 +374,7 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
         raise ValueError(f"Fold {foldName} not found for task 3 dataset.")
 
     foldNames = [foldName] if foldName != 'all' else list(TASK3_FOLDS.keys())
-    requested = ("exactXgboost", "pw2Xgboost", "chainGpProbabilityBest", "sdmix4") if modelName == "all" else (modelName,)
+    requested = ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "chainGpProbabilityBest", "sdmix4") if modelName == "all" else (modelName,)
 
     print(list(splits.keys()))
     target = splits[f"target_{splitName}"]
@@ -418,15 +395,16 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
         for mName in requested:
             model = None
-            if mName in ["exactXgboost", "pw2Xgboost"]:
-                # TODO: why not ranker here for task 3?
-                model = xgboostRegressor(0, SDMIX_PARAMETERS)
+            if mName in ["exactXgboost", "pw2Xgboost", "crossSummaryXgboost"]:
+                model = xgboostRanker(0, SDMIX_RANK_PARAMETERS)
                 model.fit(
-                    data["exact" if mName == "exactXgboost" else "pw2"],
-                    logTarget, verbose=False,
+                    data[mName.split('Xgboost')[0]][train],
+                    ranking[train],
+                    qid=splits["groupIndex"][train],
+                    verbose=False,
                 )
             if mName == "chainGpProbabilityBest":
-                model = fitTask3ChainGp(
+                model = fitLegacyChainGp(
                     data["chain"], logTarget, train, valid, 20260910
                 )
             if mName == "sdmix4":
@@ -458,7 +436,7 @@ def main() -> None:
     parser.add_argument("datasetDirectory", type=Path)
     parser.add_argument("taskDirectory", type=Path)
     parser.add_argument("--model", choices=(
-        "all", "exactXgboost", "pw2Xgboost",
+        "all", "nonBo", "exactXgboost", "pw2Xgboost", "crossSummaryXgboost",
         "chainGp", "legacyChainGp", "chainMLP", "chainGpProbabilityBest",
         "sdmix4", "dpbr"
     ), default="all")
@@ -488,7 +466,7 @@ def main() -> None:
             epochs=arguments.epochs,
         )
     elif task == 3:
-        if arguments.model in ("chainGp",):
+        if arguments.model in ("chainGp", "legacyChainGp", "chainMLP"):
             raise ValueError(f"{arguments.model} is not a Task-3 model")
         trainTask3(
             arguments.datasetDirectory,
