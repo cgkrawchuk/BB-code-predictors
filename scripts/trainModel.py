@@ -183,13 +183,16 @@ def fitSdMix4(exact: np.ndarray, expansion: np.ndarray, target: np.ndarray, rele
     }
 
 
-def fitLegacyChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int) -> dict:
+def fitLegacyChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: np.ndarray, validIndices: np.ndarray, seed: int, enable_pca: bool = False) -> dict:
     values = np.asarray(features, dtype=np.float32)
     selectionScaler = StandardScaler().fit(values[trainIndices])
     selectionStandard = selectionScaler.transform(values)
-    components = min(24, len(trainIndices) - 1, selectionStandard.shape[1])
-    selectionPca = PCA(n_components=components, svd_solver="randomized", random_state=2026081807).fit(selectionStandard[trainIndices])
-    selectionCompressed = selectionPca.transform(selectionStandard)
+    if enable_pca:
+        components = min(24, len(trainIndices) - 1, selectionStandard.shape[1])
+        selectionPca = PCA(n_components=components, svd_solver="randomized", random_state=2026081807).fit(selectionStandard[trainIndices])
+        selectionCompressed = selectionPca.transform(selectionStandard)
+    else:
+        selectionCompressed = selectionStandard
     selectionMean = Ridge(alpha=1.0).fit(selectionCompressed[trainIndices], logTarget[trainIndices])
     selectionResidual = logTarget[trainIndices] - selectionMean.predict(selectionCompressed[trainIndices])
     amplitude = max(float(np.var(selectionResidual)), 1e-4)
@@ -207,9 +210,13 @@ def fitLegacyChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: 
 
     scaler = StandardScaler().fit(values[trainIndices])
     standard = scaler.transform(values)
-    components = min(24, len(trainIndices) - 1, standard.shape[1])
-    pca = PCA(n_components=components, svd_solver="randomized", random_state=2026081807).fit(standard[trainIndices])
-    compressed = pca.transform(standard)
+    if enable_pca:
+        components = min(24, len(trainIndices) - 1, standard.shape[1])
+        pca = PCA(n_components=components, svd_solver="randomized", random_state=2026081807).fit(standard[trainIndices])
+        compressed = pca.transform(standard)
+    else:
+        pca = None
+        compressed = standard
     meanModel = Ridge(alpha=1.0).fit(compressed[trainIndices], logTarget[trainIndices])
     residual = logTarget[trainIndices] - meanModel.predict(compressed[trainIndices])
     amplitude = max(float(np.var(residual)), 1e-4)
@@ -244,9 +251,9 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
     foldNames = [foldName] if foldName != 'all' else list(TASK2_FOLDS.keys())
     requested = (
-        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "chainGp", "chainMLP", "legacyChainGp", "dpbr")
+        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "dpbr", "randGuess")
         if modelName == "all" else
-        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "legacyChainGp", "dpbr")
+        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "ourChainGp", "ourChainGpPCA", "dpbr", "randGuess")
         if modelName == "nonBo" else (modelName,)
     )
 
@@ -264,14 +271,20 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
         foldOutput = outputDirectory / f"fold{fold}" / f"split{splitName}"
         foldOutput.mkdir(parents=True, exist_ok=True)
         for mName in requested:
-            if mName == "legacyChainGp":
+            if mName == "randGuess":
+                # Guess the mean LER over the input dataset
+                joblib.dump({
+                    "mean": np.mean(logTarget[train]).item()
+                }, foldOutput / "randGuess.joblib", compress=3)
+
+            if mName in ["ourChainGp", "ourChainGpPCA"]:
                 # Sometimes saving might not return a nested array
                 modelData = data["chain"]
                 if modelData.dtype == "object":
                     modelData = np.stack(modelData)
 
-                state = fitLegacyChainGp(modelData, logTarget, train, valid, SEED_BASE + foldIndex)
-                joblib.dump(state, foldOutput / "legacyChainGp.joblib", compress=3)
+                state = fitLegacyChainGp(modelData, logTarget, train, valid, SEED_BASE + foldIndex, enable_pca=mName == "ourChainGpPCA")
+                joblib.dump(state, foldOutput / f"{mName}.joblib", compress=3)
             if mName == "chainMLP":
                 state = fitChainEmbedding(
                     taskDirectory / "chainConfig.json",
@@ -369,7 +382,7 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
         raise ValueError(f"Fold {foldName} not found for task 3 dataset.")
 
     foldNames = [foldName] if foldName != 'all' else list(TASK3_FOLDS.keys())
-    requested = ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "chainGpProbabilityBest", "sdmix4") if modelName == "all" else (modelName,)
+    requested = ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA", "sdmix4") if modelName == "all" else (modelName,)
 
     print(list(splits.keys()))
     target = splits[f"target_{splitName}"]
@@ -398,9 +411,10 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     qid=splits["groupIndex"][train],
                     verbose=False,
                 )
-            if mName == "chainGpProbabilityBest":
+            if mName in ["ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA"]:
                 model = fitLegacyChainGp(
-                    data["chain"], logTarget, train, valid, 20260910
+                    data["chain"], logTarget, train, valid, 20260910,
+                    enable_pca=mName == "ourChainGpProbabilityBestPCA"
                 )
             if mName == "sdmix4":
                 model = fitSdMix4(
@@ -432,8 +446,9 @@ def main() -> None:
     parser.add_argument("taskDirectory", type=Path)
     parser.add_argument("--model", choices=(
         "all", "nonBo", "exactXgboost", "pw2Xgboost", "crossSummaryXgboost",
-        "chainGp", "legacyChainGp", "chainMLP", "chainGpProbabilityBest",
-        "sdmix4", "dpbr"
+        "chainGp", "ourChainGp", "ourChainGpPCA", "chainMLP",
+        "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
+        "sdmix4", "dpbr", "randGuess",
     ), default="all")
     parser.add_argument("--fold", choices=(tuple(TASK2_FOLDS.keys()) + ("all",)), default="all")
     parser.add_argument("--splitName", type=str)
@@ -446,7 +461,7 @@ def main() -> None:
         raise ValueError("trainModel.py now expects one of the final schema-version-3 datasets")
     task = int(manifest["task"])
     if task == 2:
-        if arguments.model in ("chainGpProbabilityBest", "sdmix4"):
+        if arguments.model in ("ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA", "sdmix4"):
             raise ValueError(f"{arguments.model} is not a Task-2 model")
         trainTask2(
             arguments.datasetDirectory,
@@ -457,7 +472,7 @@ def main() -> None:
             splitName=arguments.splitName
         )
     elif task == 3:
-        if arguments.model in ("chainGp", "legacyChainGp", "chainMLP"):
+        if arguments.model in ("chainGp", "ourChainGp", "ourChainGpPCA", "chainMLP"):
             raise ValueError(f"{arguments.model} is not a Task-3 model")
         trainTask3(
             arguments.datasetDirectory,
@@ -475,6 +490,7 @@ if __name__ == "__main__":
     main()
 
 """
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model nonBo
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model nonBo
+python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.03-shape' --model all
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model crossSummaryXgboost
 """

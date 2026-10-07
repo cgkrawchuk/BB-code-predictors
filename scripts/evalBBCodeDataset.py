@@ -1,3 +1,4 @@
+from bbqldpc import buildBbCode
 from bbqldpc.types import BbCodeSpec
 import numpy as np
 import json
@@ -8,29 +9,34 @@ from plotFinalResults import compute_split_features, get_clashes_df, addDetailTo
 
 
 # Closest to the PER we consider
-ERROR_RANGES = [0.0316227766, 0.075025]
+ERROR_RANGES = [
+    # 0.025075,
+    0.0316227766,
+    0.075025,
+    0.07502500000000001,
+]
 
-def importToSpec(spec: dict) -> dict:
+def importToSpec(spec: dict) -> BbCodeSpec:
     aXCoeffs = np.nonzero(spec["aX"])[0].tolist()
     aYCoeffs = np.nonzero(spec["aY"])[0].tolist()
-    aSupport = tuple({(x, 0) for x in aXCoeffs} ^ {(0, y) for y in aYCoeffs})
+    aSupport = sorted(tuple({(x, 0) for x in aXCoeffs} ^ {(0, y) for y in aYCoeffs}))
 
     bXCoeffs = np.nonzero(spec["bX"])[0].tolist()
     bYCoeffs = np.nonzero(spec["bY"])[0].tolist()
-    bSupport = tuple({(x, 0) for x in bXCoeffs} ^ {(0, y) for y in bYCoeffs})
+    bSupport = sorted(tuple({(x, 0) for x in bXCoeffs} ^ {(0, y) for y in bYCoeffs}))
 
     return BbCodeSpec(
         ell=spec["l"],
         m=spec["m"],
         aSupport=aSupport,
         bSupport=bSupport,
-    ).toDict()
+    )
 
 
 
 SHAPES = [
-    # (3, 27),
-    # (12, 6),
+    (3, 27),
+    (12, 6),
     (15, 3),
     (21, 18),
 ]
@@ -43,53 +49,99 @@ DATASET_PATH = Path(__file__).parent.parent / "datasets/codes/omersella/"
 OUTPATH = Path(__file__).parent.parent / "results/finalModels/figures/"
 
 
+# CHECK_WEIGHT = (5,5)
+# CHECK_WEIGHT = (3,3)
 def main():
-    for ell, m in SHAPES:
-        task = f"OS_l{ell}-m{m}"
-        codesDir = LOADPATH / f"l_{ell}_m_{m}"
-        all_entries = []
-        for file in tqdm(codesDir.iterdir(), desc=f"{ell}, {m}"):
-            try:
-                with open(file, "r") as f:
-                    entries = [json.loads(line) for line in f]
-                    all_entries.extend(entries)
-                if len(all_entries) > MAX_ITEMS:
-                    break
-            except Exception as e:
-                pass
-                # print("failed to load file", file, e)
+    task = f"OS_w{CHECK_WEIGHT[0]}{CHECK_WEIGHT[1]}"
+    codesPath = DATASET_PATH / f"codes_{task}.json"
+    lerSummaryPath = DATASET_PATH / f"LER_{task}.json"
+    featuersPath = DATASET_PATH / f"splitFeatures_{task}.npz"
 
-        all_entries = all_entries[:MAX_ITEMS]
-        print("Loaded", len(all_entries), "entries", all_entries[0])
+    if codesPath.exists():
+        dedup_codes_dict = json.load(codesPath.open())
+        dedup_entries = json.load(lerSummaryPath.open())
+        dedup_codes = None
 
-        codes = [importToSpec(entry) for entry in all_entries]
-        codes = [c for c in codes if len(c["a"])>0 and len(c["b"])>0]
-        featuersPath = DATASET_PATH / f"splitFeatures_{task}.npz"
+    else:
+        seen_codes = set()
+        dedup_codes = []
+        dedup_codes_dict = []
+        dedup_entries = []
+        for ell, m in SHAPES:
+            codesDir = LOADPATH / f"l_{ell}_m_{m}"
+            for file in tqdm(codesDir.iterdir(), desc=f"{ell}, {m}"):
+                try:
+                    with open(file, "r") as f:
+                        entries = [json.loads(line) for line in f]
 
-        featuresDf = compute_split_features(codes, featuersPath)
-        print(len(featuresDf))
+                        for e in entries:
+                            c = importToSpec(e)
+                            # fast rejection
+                            if (
+                                len(c.aSupport) != CHECK_WEIGHT[0]
+                                or len(c.bSupport) != CHECK_WEIGHT[1]
+                                # Try to get both at once
+                                or sum(np.isin(ERROR_RANGES, e["errorRange"])) < 2
+                            ):
+                                continue
 
-        for per in ERROR_RANGES:
-            featuresDf[f"LER@{per}"] = [
-                entry["logicalErrorCounts"][entry["errorRange"].index(per)] / entry["numberOfSamples"]
-                for entry in all_entries
-            ]
+                            builtCode = buildBbCode(c)
+                            if builtCode.codeId not in seen_codes:
+                                seen_codes.add(builtCode.codeId)
+                                dedup_codes.append(builtCode)
+                                dedup_codes_dict.append(c.toDict())
+                                dedup_entries.append(e)
 
-        clashesDf = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Omer-Sella dataset", path=OUTPATH / f"task{task}_clashes.csv")
+                            if len(dedup_codes) == MAX_ITEMS:
+                                break
+                    if len(dedup_codes) == MAX_ITEMS:
+                        break
+                except Exception as e:
+                    pass
+                    # print("failed to load file", file, e)
+            if len(dedup_codes) == MAX_ITEMS:
+                break
+        print("Loaded", len(dedup_codes), "entries")
 
-        plot_group_hist(
-            featuresDf, f"Task {task} LER histogram",
-            filepath=OUTPATH / f"task-{task}_ler_hist.png"
-        )
-        vis_clashes(
-            clashesDf, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
-            filepath=OUTPATH / f"task-{task}_clashes.png",
-        )
+        with open(codesPath, "w") as f:
+            json.dump(dedup_codes_dict, f, indent=4)
+        with open(lerSummaryPath, "w") as f:
+            json.dump(dedup_entries, f, indent=4)
 
-        vis_codes(
-            codes, f"Task {task} code shape distribution",
-            savepath=OUTPATH / f"task-{task}_code-shapes.png",
-        )
+    featuresDf = compute_split_features(dedup_codes or dedup_codes_dict, featuersPath)
+    print(len(featuresDf))
+
+    for per in ERROR_RANGES:
+        print(dedup_entries[0]["errorRange"], per in dedup_entries[0]["errorRange"])
+
+        lerKey = f"LER@{per:.4f}"
+        ler = [
+            entry["logicalErrorCounts"][entry["errorRange"].index(per)] / entry["numberOfSamples"]
+            if per in entry["errorRange"] else None
+            for entry in dedup_entries
+        ]
+        if lerKey in featuresDf:
+            featuresDf[lerKey] = np.where(np.isnan(featuresDf[lerKey]), ler, featuresDf[lerKey])
+        else:
+            featuresDf[lerKey] = ler
+
+    featuresDf = featuresDf.groupby(["codeId"]).first().reset_index()
+    print("reduced to unique codes", len(featuresDf))
+    clashesSummary = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Omer-Sella dataset", path=OUTPATH / f"task{task}_clashes.csv")
+
+    plot_group_hist(
+        featuresDf, f"Task {task} LER histogram",
+        filepath=OUTPATH / f"task-{task}_ler_hist.png"
+    )
+    vis_clashes(
+        clashesSummary, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
+        filepath=OUTPATH / f"task-{task}_clashes.png",
+    )
+
+    vis_codes(
+        dedup_codes_dict, f"Task {task} code shape distribution",
+        savepath=OUTPATH / f"task-{task}_code-shapes.png",
+    )
 
 if __name__ == "__main__":
     main()

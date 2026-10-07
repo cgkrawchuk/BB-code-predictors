@@ -57,17 +57,26 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
                 continue
             predictions = {}
 
+            randGuess = joblib.load(foldDirectory / f"randGuess.joblib")
+            predictions["randGuess"] = np.exp(randGuess["mean"])
+
             for xgFeatures in ['exact', 'pw2', 'crossSummary']:
                 xgboostModel = joblib.load(foldDirectory / f"{xgFeatures}Xgboost.joblib")
                 predictions[f"{xgFeatures}Xgboost"] = np.exp(xgboostModel.predict(data[xgFeatures]))
 
-            chainState = joblib.load(foldDirectory / "legacyChainGp.joblib")
-            chainInput = np.asarray(data["chain"], dtype=np.float32)
-            compressed = chainState["pca"].transform(chainState["scaler"].transform(chainInput))
-            residual, standardDeviation = chainState["gp"].predict(compressed, return_std=True)
-            mean = chainState["linear_mean"].predict(compressed) + residual
-            predictions["legacyChainGp"] = np.exp(mean)
-            predictions["legacyChainGpLogStd"] = standardDeviation
+            for mName in ["ourChainGp", "ourChainGpPCA"]:
+                chainState = joblib.load(foldDirectory / f"{mName}.joblib")
+                chainInput = np.asarray(data["chain"], dtype=np.float32)
+                if chainState["pca"] is not None:
+                    standard = chainState["pca"].transform(
+                        chainState["scaler"].transform(chainInput)
+                    )
+                else:
+                    standard = chainState["scaler"].transform(chainInput)
+                residual, standardDeviation = chainState["gp"].predict(standard, return_std=True)
+                mean = chainState["linear_mean"].predict(standard) + residual
+                predictions[mName] = np.exp(mean)
+                predictions[f"{mName}LogStd"] = standardDeviation
 
             chainMLP = joblib.load(foldDirectory / "chainMLP.joblib")
             predictions["chainMLP"] = np.exp(evalChainMLP(
@@ -106,11 +115,13 @@ def predictSdMix(bundle: dict, exact: np.ndarray, expansion: np.ndarray, groups:
 
 
 def task3ChainProbabilityBest(state: dict, features: np.ndarray, groups: np.ndarray) -> np.ndarray:
-    # todo: I don't get why we are reshufflling the indices here?
     count = len(features)
     sourceFeatures = np.asarray(features, dtype=float)
     sourceGroups = np.asarray(groups)
-    standard = state["pca"].transform(state["scaler"].transform(sourceFeatures))
+    if state["pca"] is not None:
+        standard = state["pca"].transform(state["scaler"].transform(sourceFeatures))
+    else:
+        standard = state["scaler"].transform(sourceFeatures)
     probability = np.zeros(count, dtype=float)
     random = np.random.default_rng(TASK3_CHAIN_SEED)
     for group in dict.fromkeys(sourceGroups.tolist()):
@@ -153,9 +164,10 @@ def predictTask3(datasetDirectory: Path, taskDirectory: Path, modelDirectory: Pa
             # predictions["dpbr16"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 16))
             # predictions["dpbr64"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 64))
 
-            chainState = joblib.load(foldDirectory / "chainGpProbabilityBest.joblib")
-            chainProbability = task3ChainProbabilityBest(chainState, data["chain"], groups)
-            predictions["chainGpProbabilityBest"] = -chainProbability
+            for mName in ["ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA"]:
+                chainState = joblib.load(foldDirectory / f"{mName}.joblib")
+                chainProbability = task3ChainProbabilityBest(chainState, data["chain"], groups)
+                predictions[mName] = -chainProbability
 
             np.savez_compressed(foldDirectory / "predictions.npz", **predictions, allow_pickle=False)
             print("saved", foldDirectory / "predictions.npz")
