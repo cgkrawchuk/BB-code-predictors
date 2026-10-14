@@ -104,7 +104,7 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
                     dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
                     dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
                     priors = dpbr.predictPriors(data[feature_key])
-                    predictions[f"{mName}0"] = np.array([p.ler for p in priors])
+                    predictions[f"{mName}.0"] = np.array([p.ler for p in priors])
                     for counts in [16, 64]:
                         # for i in range(5):
                         #     predictions[f"{mName}{counts}.{i}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), counts, i))
