@@ -23,7 +23,7 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRanker, XGBRegressor
 
 from bbqldpc import BuiltBbCode
-from bbqldpc.evaluation import meanWithinGroupSpearman
+from bbqldpc.evaluation import meanWithinGroupSpearman, bestSelectionMetrics
 from bbqldpc.bo4qecPort import fitChainEmbedding, fitChainGP
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,6 +65,28 @@ TASK3_FOLDS = {
 SEED_BASE = 20276000
 
 
+ALL_TASK2 = [
+    "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "randGuess",
+] + [
+    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary"]
+] + [
+    f"{feature}Dpbr" for feature in ["exact", "pw2", "crossSummary"]
+]
+ALL_TASK3 = [
+    "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
+] + [
+    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary"]
+] + [
+    f"sdmix4-{feature}-{expansion}" for feature, expansion in [
+        ("exact", "expansion18"),
+        # ("pw2", "exact"),
+        # ("exact", "crossSummary"),
+    ]
+] + [
+    f"sdmix4Dpbr-{feature}" for feature in ["exact", "pw2", "crossSummary"]
+]
+
+
 def DPBRmodel(seed: int) -> XGBRegressor:
     return XGBRegressor(
         objective="reg:squarederror", n_estimators=300, max_depth=2,
@@ -74,7 +96,7 @@ def DPBRmodel(seed: int) -> XGBRegressor:
     )
 
 
-def fitDPBRModels(features: np.ndarray, dpbrFeaturePath: Path, train, valid) -> dict[str, XGBRegressor]:
+def fitDPBRModels(features: np.ndarray, dpbrFeaturePath: Path, train, valid, seed: int = SEED_BASE) -> dict[str, XGBRegressor]:
     dpbrFeatures = np.load(dpbrFeaturePath, allow_pickle=False)
     required = {"f", "q", "b", "ler"}
     if not required.issubset(dpbrFeatures.files):
@@ -82,7 +104,7 @@ def fitDPBRModels(features: np.ndarray, dpbrFeaturePath: Path, train, valid) -> 
 
     fitted = {}
     for modelIndex, name in enumerate(("f", "q", "b", "ler")):
-        predictor = DPBRmodel(SEED_BASE + modelIndex)
+        predictor = DPBRmodel(seed + modelIndex)
         logitTarget = logit(np.clip(np.asarray(dpbrFeatures[name], dtype=float), 1e-8, 1.0 - 1e-8))
         predictor.fit(features[train], logitTarget[train], verbose=False)
         fitted[name] = predictor
@@ -125,7 +147,6 @@ def saveDPBRModels(models: dict[str, XGBRegressor], trainFeatures: str, dpbrFeat
     print(outputDirectory)
 
 
-
 def xgboostRegressor(seed: int, parameters: dict = EXACT_PARAMETERS) -> XGBRegressor:
     return XGBRegressor(**parameters, random_state=int(seed))
 
@@ -150,36 +171,86 @@ def topThreeRelevance(target: np.ndarray, groups: np.ndarray) -> tuple[np.ndarra
     return relevance, queryIds, sortedIndices
 
 
-def fitSdMix4(exact: np.ndarray, expansion: np.ndarray, target: np.ndarray, relevance: np.ndarray, groups: np.ndarray, train: np.ndarray, valid: np.ndarray) -> dict:
+def fitSdMix4Xgboost(
+        coreFeatures: np.ndarray,
+        rankFeatures: np.ndarray,
+        target: np.ndarray,
+        relevance: np.ndarray,
+        groups: np.ndarray,
+        train: np.ndarray,
+        valid: np.ndarray,
+        featureNames: list[str],
+) -> dict:
     target = np.asarray(target, dtype=float)
-    exact = np.asarray(exact, dtype=np.float32)
-    combined = np.hstack([exact, np.asarray(expansion, dtype=np.float32)])
+    coreFeatures = np.asarray(coreFeatures, dtype=np.float32)
+    combined = np.hstack([coreFeatures, np.asarray(rankFeatures, dtype=np.float32)])
     logTarget = np.log(np.clip(target, 1e-12, None))
-    exactModels = []
-    expansionModels = []
+    coreModels = []
+    rankModels = []
     for seed in range(4):
-        exactModel = xgboostRegressor(seed, SDMIX_PARAMETERS)
-        exactModel.fit(
-            exact[train, :], logTarget[train],
+        coreModel = xgboostRegressor(seed, SDMIX_PARAMETERS)
+        coreModel.fit(
+            coreFeatures[train, :], logTarget[train],
             verbose=False
         )
-        exactModels.append(exactModel)
-        expansionModel = xgboostRanker(seed, SDMIX_RANK_PARAMETERS)
-        expansionModel.fit(
+        coreModels.append(coreModel)
+        rankModel = xgboostRanker(seed, SDMIX_RANK_PARAMETERS)
+        rankModel.fit(
             combined[train, :], relevance[train], qid=groups[train],
             verbose=False
         )
-        expansionModels.append(expansionModel)
+        rankModels.append(rankModel)
     return {
-        "schemaVersion": 1,
-        "name": "Exact + Expansion SDMix4",
+        "schemaVersion": 2,
+        "modelType": "Xgboost",
+        "name": f"SDMix4 {'-'.join(featureNames)} Xgboost",
+        "features": {"core": featureNames[0], "rank": featureNames[1]},
         "temperature": 0.15,
         "seeds": [0, 1, 2, 3],
-        "inputDimensions": {"exact": 61, "expansion": 18},
-        "exactModels": exactModels,
-        "expansionModels": expansionModels,
-        "trainingCodes": int(len(target)),
-        "trainingGroups": int(len(set(np.asarray(groups).astype(str).tolist()))),
+        "inputDimensions": {"core": coreFeatures.shape[1], "ranking": rankFeatures.shape[1]},
+        "coreModels": coreModels,
+        "rankModels": rankModels,
+        "trainingCodes": int(len(target[train])),
+        "trainingGroups": int(len(set(np.asarray(groups[train]).astype(str).tolist()))),
+        "validCodes": int(len(target[valid])),
+        "validGroups": int(len(set(np.asarray(groups[valid]).astype(str).tolist()))),
+    }
+
+
+def fitSdMix4Dpbr(
+        features: np.ndarray,
+        datasetDirectory: Path,
+        dpbrFeaturePath: Path,
+        target: np.ndarray,
+        relevance: np.ndarray,
+        groups: np.ndarray,
+        train: np.ndarray,
+        valid: np.ndarray,
+        featureName: str,
+) -> dict:
+    target = np.asarray(target, dtype=float)
+    features = np.asarray(features, dtype=np.float32)
+    logTarget = np.log(np.clip(target, 1e-12, None))
+    models = []
+    for seed in range(4):
+        model = fitDPBRModels(features, datasetDirectory / dpbrFeaturePath, train, valid, seed*10)
+        models.append(model)
+
+    return {
+        "schemaVersion": 2,
+        "modelType": "dpbr",
+        "dpbrFeatures": str(dpbrFeaturePath),
+        "name": f"SDMix4 {featureName} Dpbr",
+        "features": {"core": featureName, "rank": None},
+        "temperature": 0.15,
+        "seeds": [0, 1, 2, 3],
+        "inputDimensions": {"core": features.shape[1], "ranking": 0},
+        "coreModels": models,
+        "rankModels": [],
+        "trainingCodes": int(len(target[train])),
+        "trainingGroups": int(len(set(np.asarray(groups[train]).astype(str).tolist()))),
+        "validCodes": int(len(target[valid])),
+        "validGroups": int(len(set(np.asarray(groups[valid]).astype(str).tolist()))),
     }
 
 
@@ -251,9 +322,8 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
     foldNames = [foldName] if foldName != 'all' else list(TASK2_FOLDS.keys())
     requested = (
-        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "dpbr", "randGuess")
-        if modelName == "all" else
-        ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "ourChainGp", "ourChainGpPCA", "dpbr", "randGuess")
+        ALL_TASK2 if modelName == "all" else
+        [m for m in ALL_TASK2 if not m in ["chainGp", "chainMLP"]]
         if modelName == "nonBo" else (modelName,)
     )
 
@@ -307,17 +377,19 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                 )
                 joblib.dump(state, foldOutput / "chainGp.joblib", compress=3)
 
-            if mName == "dpbr":
+            if "dpbr" in mName.lower():
+                data_key = mName.split('Dpbr')[0]
+
                 featuresPath = manifest["dpbrFeatures"][splitName]
-                models = fitDPBRModels(data["exact"], datasetDirectory / featuresPath, train, valid)
+                models = fitDPBRModels(data[data_key], datasetDirectory / featuresPath, train, valid)
                 saveDPBRModels(
                     models,
-                    "exact",
+                    data_key,
                     featuresPath,
                     foldOutput / mName,
                 )
 
-            if mName in ["exactXgboost", "pw2Xgboost", "crossSummaryXgboost"]:
+            if "Xgboost" in mName:
                 data_key = mName.split('Xgboost')[0]
                 # Sometimes saving might not return a nested array
                 modelData = data[data_key]
@@ -382,7 +454,7 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
         raise ValueError(f"Fold {foldName} not found for task 3 dataset.")
 
     foldNames = [foldName] if foldName != 'all' else list(TASK3_FOLDS.keys())
-    requested = ("exactXgboost", "pw2Xgboost", "crossSummaryXgboost", "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA", "sdmix4") if modelName == "all" else (modelName,)
+    requested = ALL_TASK3 if modelName == "all" else (modelName,)
 
     print(list(splits.keys()))
     target = splits[f"target_{splitName}"]
@@ -403,25 +475,68 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
         for mName in requested:
             model = None
-            if mName in ["exactXgboost", "pw2Xgboost", "crossSummaryXgboost"]:
-                model = xgboostRanker(0, SDMIX_RANK_PARAMETERS)
-                model.fit(
-                    data[mName.split('Xgboost')[0]][train],
-                    ranking[train],
-                    qid=splits["groupIndex"][train],
-                    verbose=False,
-                )
+            if "Xgboost" in mName:
+                data_key = mName.split('Xgboost')[0]
+                # Sometimes saving might not return a nested array
+                modelData = data[data_key]
+                if modelData.dtype == "object":
+                    modelData = np.stack(modelData)
+
+                # Try 5 indices and pick best according to validation set
+                models = []
+                for i in range(5):
+                    model = xgboostRanker(SEED_BASE + foldIndex + 20*i, SDMIX_RANK_PARAMETERS)
+                    model.fit(
+                        modelData[train], ranking[train], qid=splits["groupIndex"][train],
+                    )
+                    joblib.dump(model, foldOutput / f"{mName}{i}.joblib", compress=3)
+                    models.append(model)
+
+                # Selection
+                predictedValid = [
+                    model.predict(modelData[valid])
+                    for model in models
+                ]
+                summaries = [
+                    bestSelectionMetrics(target[valid], np.exp(pred), splits["groupIndex"][valid])
+                    for pred in predictedValid
+                ]
+                scores = [(s["bestHits"], -s["meanRegret"]) for s in summaries]
+                print("Best of 5", mName)
+                print(list(enumerate(scores)))
+                bestModel = models[np.argmax(scores)]
+                joblib.dump(bestModel, foldOutput / f"{mName}.joblib", compress=3)
+
             if mName in ["ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA"]:
                 model = fitLegacyChainGp(
                     data["chain"], logTarget, train, valid, 20260910,
                     enable_pca=mName == "ourChainGpProbabilityBestPCA"
                 )
-            if mName == "sdmix4":
-                model = fitSdMix4(
-                    data["exact"], data["expansion18"],
-                    target, relevance,
-                    splits["groupIndex"], train, valid
-                )
+
+            if "sdmix4" in mName.lower():
+                if "dpbr" in mName.lower():
+                    data_key = mName.split('-')[1]
+                    print(mName, data_key)
+                    featuresPath = manifest["dpbrFeatures"][splitName]
+
+                    model = fitSdMix4Dpbr(
+                        data[data_key],
+                        datasetDirectory,
+                        featuresPath,
+                        target, relevance,
+                        splits["groupIndex"], train, valid,
+                        data_key
+                    )
+                else:
+                    data_keys = mName.split('-')[1:]
+                    print(mName, data_keys)
+                    model = fitSdMix4Xgboost(
+                        data[data_keys[0]], data[data_keys[1]],
+                        target, relevance,
+                        splits["groupIndex"], train, valid,
+                        data_keys,
+                    )
+
             if model is not None:
                 joblib.dump(model, foldOutput / f"{mName}.joblib", compress=3)
 
@@ -444,12 +559,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("datasetDirectory", type=Path)
     parser.add_argument("taskDirectory", type=Path)
-    parser.add_argument("--model", choices=(
-        "all", "nonBo", "exactXgboost", "pw2Xgboost", "crossSummaryXgboost",
-        "chainGp", "ourChainGp", "ourChainGpPCA", "chainMLP",
-        "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
-        "sdmix4", "dpbr", "randGuess",
-    ), default="all")
+    parser.add_argument("--model", choices=set(ALL_TASK2 + ALL_TASK3 + ["all", "nonBo"]), default="all")
     parser.add_argument("--fold", choices=(tuple(TASK2_FOLDS.keys()) + ("all",)), default="all")
     parser.add_argument("--splitName", type=str)
     parser.add_argument("--scope", choices=("replay", "prospective"), default="replay")
@@ -461,7 +571,7 @@ def main() -> None:
         raise ValueError("trainModel.py now expects one of the final schema-version-3 datasets")
     task = int(manifest["task"])
     if task == 2:
-        if arguments.model in ("ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA", "sdmix4"):
+        if arguments.model not in (ALL_TASK2 + ["all", "nonBo"]):
             raise ValueError(f"{arguments.model} is not a Task-2 model")
         trainTask2(
             arguments.datasetDirectory,
@@ -472,7 +582,7 @@ def main() -> None:
             splitName=arguments.splitName
         )
     elif task == 3:
-        if arguments.model in ("chainGp", "ourChainGp", "ourChainGpPCA", "chainMLP"):
+        if arguments.model not in (ALL_TASK3 + ["all"]):
             raise ValueError(f"{arguments.model} is not a Task-3 model")
         trainTask3(
             arguments.datasetDirectory,
@@ -491,6 +601,6 @@ if __name__ == "__main__":
 
 """
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model nonBo
-python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.03-shape' --model all
+python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model all
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model crossSummaryXgboost
 """

@@ -17,6 +17,10 @@ from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
 from bbqldpc import BbCodeSpec, buildBbCode, BuiltBbCode
 from matplotlib.colors import LinearSegmentedColormap
 
+from trainModel import ALL_TASK2, ALL_TASK3
+from task1_core import rooted_isomorphic, rooted_tanner_graph
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 COLORS = [
@@ -37,16 +41,11 @@ COLORSM = [
     # Cycle back to green
     "#a0c88a","#6bab73","#4e724c",#"#213121",
     BLACK,
+    "#770026", "#cd2449",  # Red
 ]
 
-MODELS = [
-    "exactXgboost", "pw2Xgboost", "crossSummaryXgboost",
-    "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA",
-    "dpbr0", "dpbr16", "dpbr64",
-    "sdmix4",
-    "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
-    "randGuess",
-]
+MODELS = list(sorted(set(ALL_TASK2 + ALL_TASK3)))
+
 redCmap = LinearSegmentedColormap.from_list("redCmap", ["#F97E7E","#cd2449","#770026","#171616"])
 catCmap = LinearSegmentedColormap.from_list("catCmap", ["#770026","#F97E7E","#a0c88a","#4e724c","#888ed1","#433D75","#cd2449"])
 
@@ -66,7 +65,7 @@ CLASH_FEATURE_NAMES = [
     "scalar", "tanner", "power", # Exact
     "XTokenDist", "XTokenCov", # Cross Summary
     "powerA", "powerB", "minAB", "maxAB", "Hx", "Hz", # dpbr
-    "pw2", "expansion18"
+    "pw2", "expansion18", "chain", "kd/n2",
 ]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact
@@ -88,27 +87,44 @@ def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path
         featuresDf.codeId = [
             str(i) for i in featuresDf.codeId
         ]
+        missing = [f for f in CACLUCALTE_FEATURES if f not in featuresDf and not f == "dpbr"]
+
+    else:
+        missing = CACLUCALTE_FEATURES
+        featuresDf = None
+
+    if len(missing) == 0:
         return featuresDf
 
-    print ("Extracting split features...")
+    print ("Extracting split features:", missing)
     if isinstance(codes[0], BuiltBbCode):
         builtCodes = codes
     else:
         builtCodes = [buildBbCode(BbCodeSpec.fromDict(code)) for code in codes]
 
     split_features =  [
-        featureRegistry.calculateMany(CACLUCALTE_FEATURES, code)
+        featureRegistry.calculateMany(missing, code)
         for code in tqdm(builtCodes)
     ]
     split_features_df = pd.DataFrame(split_features).drop(columns=["dpbr"], errors="ignore")
     split_features_df["codeId"] = [str(code.codeId) for code in builtCodes]
-    dpbr_raw = [
-        decompDpbrFeatures(entry['dpbr'])
-        for entry in split_features
-    ]
-    dpbr_df = pd.DataFrame(dpbr_raw)
-    split_features_df = pd.concat([split_features_df, dpbr_df], axis=1)
 
+    if "dpbr" in missing:
+        dpbr_raw = [
+            decompDpbrFeatures(entry['dpbr'])
+            for entry in split_features
+        ]
+        dpbr_df = pd.DataFrame(dpbr_raw)
+        missing_dpbr = [k for k in dpbr_df if k not in split_features_df]
+        if len(missing_dpbr) > 0:
+            split_features_df = pd.concat([split_features_df, dpbr_df.loc[:, missing_dpbr]], axis=1)
+        missing.pop(missing.index("dpbr"))
+
+    if featuresDf is not None:
+        split_features_df = pd.concat([featuresDf, split_features_df.loc[:, missing]], axis=1)
+
+    print("split features", split_features_df.keys())
+    print(split_features_df[:3])
     np.savez_compressed(
         loadpath,
         **{c: np.stack(split_features_df[c].values) for c in split_features_df.columns},
@@ -128,6 +144,12 @@ def vis_codes(codes: list[dict], title, savepath: Path) -> None:
     ax.set_title(title)
     export_fig(ax.get_figure(), savepath)
 
+    if "k" in code_df:
+        ax = code_df.plot.hist(y="k", bins=np.arange(26), color=COLORS[0], title=title + "\nLogical qubits", grid=True)
+        ax.set_xlabel("Logical qubits")
+        ax.set_ylabel("Count")
+        export_fig(ax.get_figure(), addDetailToFp(savepath, "_kdist"))
+
 
 @dataclass
 class ClashSummary:
@@ -140,7 +162,8 @@ class ClashSummary:
         return self.counts / self.pair_count if self.pair_count else self.counts * np.nan
 
 
-def get_clashes_df_batched(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path) -> ClashSummary:
+def get_clashes_df_batched(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path) -> tuple[ClashSummary, pd.DataFrame | None]:
+    print("Getting batched clashes...")
     LER_keys = [k for k in allFeaturesDf if 'LER' in k]
     summary_keys = featureNames + AGG_CLASH_FEATURE_NAMES
 
@@ -213,7 +236,6 @@ def get_clashes_df_batched(allFeaturesDf: pd.DataFrame, featureNames: list[str],
                 batch["clash_weight"] = batch[featureNames].sum(axis=1)
                 accumulate(batch)
                 batch[columns].to_csv(output, index=False, header=False)
-
         print("saved clashes", path)
 
     print(f"\nClashes summary ({desc})")
@@ -232,10 +254,10 @@ def get_clashes_df_batched(allFeaturesDf: pd.DataFrame, featureNames: list[str],
     print("Count")
     print(clashesSummary.counts)
 
-    return clashesSummary
+    return clashesSummary, None
 
 
-def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path) -> ClashSummary:
+def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path) -> tuple[ClashSummary, pd.DataFrame | None]:
     if len(allFeaturesDf) > 10000:
         return get_clashes_df_batched(allFeaturesDf, featureNames, desc, path)
 
@@ -273,6 +295,9 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
         print("saved clashes", path)
 
     print(f"\nClashes summary ({desc})")
+    # Make sure we restrict to code ids that are present in featuresDf
+    clashesDf = clashesDf[np.isin(clashesDf.left, allFeaturesDf.codeId) & np.isin(clashesDf.right, allFeaturesDf.codeId)].copy()
+
     entries = []
     LER_keys = [k for k in allFeaturesDf if 'LER' in k]
     for codeId in allFeaturesDf["codeId"]:
@@ -289,9 +314,13 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
         entries.append(entry)
 
     perCodeDf = pd.DataFrame(entries).set_index("codeId")
+    clash_feature_keys = [
+        k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
+        if k in clashesDf
+    ]
     clashesSummary = ClashSummary(
         pair_count=len(clashesDf),
-        counts=clashesDf.loc[:, CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES].sum(),
+        counts=clashesDf.loc[:, clash_feature_keys].sum(),
         perCodeDf=perCodeDf,
     )
     print("perCodeDf", perCodeDf)
@@ -300,7 +329,7 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
     print("Count")
     print(clashesSummary.counts)
 
-    return clashesSummary
+    return clashesSummary, clashesDf
 
 
 def addDetailToFp(filepath, detail):
@@ -342,7 +371,70 @@ def plot_group_hist(df:pd.DataFrame, title: str, filepath: Path, grouped_by: lis
     export_fig(ax.get_figure(root=True), addDetailToFp(filepath, f"_LER-correlations"))
 
 
-def vis_clashes(clashesSummary: ClashSummary, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path) -> None:
+
+def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepath: Path, include_restricted: bool = False, targetKey: str = "target") -> None:
+    fig, ax = plt.subplots(1,1, figsize=(10, 5))
+    ax1 = ax.twinx()
+
+    featuresDf = featuresDf.reset_index()
+    for restrict in [False] + ([True] if include_restricted else []):
+        print("featuresDf", featuresDf.keys())
+        if restrict:
+            if not "codeId" in featuresDf.columns:
+                continue
+            restrictIds = featuresDf[featuresDf["k"] > 0].codeId
+            restrictedDf = clashesDf[np.isin(clashesDf.left, restrictIds) & np.isin(clashesDf.right, restrictIds)].copy()
+        else:
+            restrictedDf = clashesDf.copy()
+
+        groupedDf = restrictedDf.set_index(["left", "right"]).groupby(targetKey).sum()
+        totals_ = restrictedDf.loc[:, [targetKey, "combined"]].groupby(targetKey).count()
+        totals = {
+            0: totals_.loc[0].combined if 0 in totals_.index else 0,
+            1: totals_.loc[1].combined if 1 in totals_.index else 0,
+        }
+
+        print("Equivalent clash summary")
+        print(groupedDf)
+        print("total counts", totals, totals[1])
+
+        clash_feature_keys = [
+            k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
+            if k in groupedDf
+        ]
+
+        # make sure the display is aligned properly:
+        groupedDf.loc[groupedDf.index[0], clash_feature_keys].plot.bar(rot=90, color=COLORS[2], alpha=0, label="_", align="center", width=1, ax=ax)
+
+        if 0 in groupedDf.index:
+            ax = groupedDf.loc[0, clash_feature_keys].plot.bar(
+                rot=90, color=COLORS[2 + int(restrict)], title="Number of clashing codes", label="Equivalent" + (" (k > 0)" if restrict else ""),
+                align="edge", width=-0.4, ax=ax, log=True,
+            )
+
+        if 1 in groupedDf.index:
+            groupedDf.loc[1, clash_feature_keys].plot.bar(
+                rot=90, color=COLORS[0 + int(restrict)], title="Number of clashing codes", label="Distinct" + (" (k > 0)" if restrict else ""),
+                align="edge", width=0.4,log=True, ax=ax1,
+            )
+
+
+        if not restrict:
+            ax.set_ylim(0.9, totals[0])
+            ax1.set_ylim(0.9, totals[1])
+        else:
+            ax.axhline(y=totals[0], color=COLORS[2+ int(restrict)], label="Total equivalent pairs, k > 0")
+            ax1.axhline(y=totals[1], color=COLORS[0+ int(restrict)], label="Total distinct pairs, k > 0")
+
+    ax.set_ylabel("Equivalent")
+    ax1.set_ylabel("Distinct")
+    ax.set_xlabel("Input features")
+    ax.legend(bbox_to_anchor=(1.2, 1), loc="upper left")
+    ax1.legend(bbox_to_anchor=(1.2, 0.75), loc="upper left")
+    export_fig(ax.get_figure(root=True), addDetailToFp(filepath, '_counts'))
+
+
+def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path) -> None:
     LER_keys = [k.strip('_diff') for k in clashesSummary.perCodeDf.keys() if ('LER' in k)]
     perCodeDf = clashesSummary.perCodeDf
     featuresDf = featuresDf.set_index("codeId")
@@ -368,11 +460,41 @@ def vis_clashes(clashesSummary: ClashSummary, featuresDf: pd.DataFrame, featureN
         export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-diff_{k}'))
 
     print(clashesSummary.proportions)
-    ax1 = clashesSummary.proportions.loc[CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES].plot.bar(rot=90, logy=True, color=COLORS[0], title=title)
+    clash_feature_keys = [
+        k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
+        if k in clashesSummary.proportions
+    ]
+    ax1 = clashesSummary.proportions.loc[clash_feature_keys].plot.bar(rot=90, logy=True, color=COLORS[0], title=title)
     ax1.grid(True)
     ax1.set_ylim(1e-6, 1)
     ax1.set_ylabel("Proportion of clashing codes")
-    export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts'))
+    export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts-all'))
+
+    vis_clashes_equiv(clashesDf, featuresDf, filepath, include_restricted="k" in featuresDf and 0 in featuresDf.k.unique(), targetKey="target")
+
+
+def vis_task1_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf: pd.DataFrame, filepath: Path) -> None:
+    clashesDf = clashesDf.set_index(["left", "right"])
+    task1Clashes = []
+
+    for l, r in zip(taskDf.left_codeId, taskDf.right_codeId):
+        if (l,r) in clashesDf.index or (r,l) in clashesDf.index:
+            entry = (
+                clashesDf.loc[(l, r)]
+                if (l, r) in clashesDf.index
+                else clashesDf.loc[(r, l)]
+            )
+            task1Clashes.append({**entry.to_dict(), "left": l, "right": r})
+        else:
+            task1Clashes.append({
+                    "left": l,
+                    "right": r,
+                }
+            )
+    task1Clashes = pd.DataFrame(task1Clashes)
+    task1Clashes["target"] = taskDf.target
+
+    vis_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
 
 
 def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str, ax):
@@ -458,13 +580,15 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             )
 
             # Extract per-model and per-group summary stats
-            dpbrPosteriorModels =  [mName for mName in modelNames if ("dpbr" in mName and mName != "dpbr0")]
+            dpbrPosteriorModels =  [mName for mName in modelNames if "dpbr" in mName.lower()]
             dpbrPosteriorItModels = [
                 f"{mName}.{i}"
                 for mName in dpbrPosteriorModels
-                for i in range(5)
+                for i in [0, 16, 64]
             ]
             for model in [mName for mName in modelNames if not mName in dpbrPosteriorModels] + dpbrPosteriorItModels:
+                if model not in df.columns:
+                    continue
                 entry = {
                     "model": model,
                     "split": split,
@@ -665,7 +789,31 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
     return resultsDf
 
 
-def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
+def getCodeEquivalence(codes: list[BuiltBbCode], featuresDf: pd.DataFrame, clashesDf: pd.DataFrame):
+    graphs = [
+        rooted_tanner_graph(code.hx, code.hz)
+        for code in codes
+    ]
+    codeIdxs = {
+        codeId: i
+        for i, codeId in enumerate(featuresDf.codeId)
+    }
+
+    graphIso = []
+    for (i, entry) in clashesDf.iterrows():
+        # Only care if we have a clash on tanner summary:
+        if entry["tanner"]:
+            isIso = rooted_isomorphic(
+                graphs[codeIdxs[entry.left]],
+                graphs[codeIdxs[entry.right]],
+            )
+            graphIso.append(isIso)
+        else:
+            graphIso.append(False)
+    return graphIso
+
+
+def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame | list[dict] | ClashSummary]:
     basePath = root / "codes" / task
 
     manifest = json.loads((basePath / "codes.json").read_text())
@@ -679,17 +827,32 @@ def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame]:
         per = ler_data["config"]["physicalErrorRate"]
         featuresDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
 
-    clashesSummary = get_clashes_df(
+    featuresDf["n"] = [((code["shape"][0] * code["shape"][1]) if "shape" in code else None) for code in codes]
+    featuresDf["k"] = [(code["k"] if "k" in code else None) for code in codes]
+    featuresDf["d"] = [(code["distance"] if "distance" in code else None) for code in codes]
+    featuresDf["kd/n2"] = featuresDf["k"] * featuresDf["d"] / featuresDf["n"] ** 2
+
+    clashesSummary, clashesDf = get_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES,
         f"{task} codes",
         path=basePath / "clashes.csv",
     )
+
+    if clashesDf is not None:
+        tannerEq = getCodeEquivalence(
+            [buildBbCode(BbCodeSpec.fromDict(code)) for code in codes],
+            featuresDf, clashesDf
+        )
+        # Invert to match task 1 format
+        clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
+        print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
 
     return {
         "task": task,
         "manifest": manifest,
         "codes": codes,
         "clashesSummary": clashesSummary,
+        "clashesDf": clashesDf,
         "featuresDf": featuresDf,
     }
 
@@ -701,44 +864,48 @@ def extract_predictions(root: Path, modelPath: Path, task: int):
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
     splitDf = pd.DataFrame({k: splits[k] for k in splits.keys()})
 
-    dfs = []
-    for foldPath in (modelPath / f"task{task}").iterdir():
-        if not foldPath.is_dir():
-            continue
-
-        foldName = foldPath.name.split("fold")[-1]
-        for splitPath in foldPath.iterdir():
-            if not splitPath.is_dir():
+    if task in [2, 3]:
+        dfs = []
+        for foldPath in (modelPath / f"task{task}").iterdir():
+            if not foldPath.is_dir():
                 continue
-            splitName = splitPath.name.split("split")[-1]
-            print("loading pred", foldName, splitName)
-            modelCard = json.loads((splitPath / "MODEL_CARD.json").read_text())
-            predictions = np.load(splitPath / "predictions.npz", allow_pickle=False)
-            if (splitPath / "predictions_chain.npz").exists():
-                predictions_chain = np.load(splitPath / "predictions_chain.npz", allow_pickle=False)
-                print("Chain predictions", predictions_chain)
-            else:
-                predictions_chain = {}
 
-            df = pd.DataFrame({
-                **{k: predictions[k] for k in predictions.keys()},
-                **{k: predictions_chain[k] for k in predictions_chain.keys()},
-            })
-            df["splitName"] = splitName
-            df["foldName"] = foldName
+            foldName = foldPath.name.split("fold")[-1]
+            for splitPath in foldPath.iterdir():
+                if not splitPath.is_dir():
+                    continue
+                splitName = splitPath.name.split("split")[-1]
+                print("loading pred", foldName, splitName)
+                modelCard = json.loads((splitPath / "MODEL_CARD.json").read_text())
+                predictions = np.load(splitPath / "predictions.npz", allow_pickle=False)
+                if (splitPath / "predictions_chain.npz").exists():
+                    predictions_chain = np.load(splitPath / "predictions_chain.npz", allow_pickle=False)
+                    print("Chain predictions", predictions_chain)
+                else:
+                    predictions_chain = {}
 
-            # Correlate with splits
-            df["codeId"] = splits["id"]
-            df["group"] = [
-                f"{code['shape'][0]}x{code['shape'][1]}"
-                for code in codes
-            ]
-            df["split"] = splitDf[splitName]
-            df["target"] = splitDf[f"target_{splitName}"]
-            dfs.append(df)
+                df = pd.DataFrame({
+                    **{k: predictions[k] for k in predictions.keys()},
+                    **{k: predictions_chain[k] for k in predictions_chain.keys()},
+                })
+                df["splitName"] = splitName
+                df["foldName"] = foldName
 
-    predDf = pd.concat(dfs)
-    print("predictions", list(predDf.keys()))
+                # Correlate with splits
+                df["codeId"] = splits["id"]
+                df["group"] = [
+                    f"{code['shape'][0]}x{code['shape'][1]}"
+                    for code in codes
+                ]
+                df["split"] = splitDf[splitName]
+                df["target"] = splitDf[f"target_{splitName}"]
+                dfs.append(df)
+
+        predDf = pd.concat(dfs)
+        print("predictions", list(predDf.keys()))
+    else:
+        predDf = None
+
     return {
         "task": task,
         "manifest": manifest,
@@ -764,7 +931,7 @@ def extract_task_data(root: Path, outDir: Path, taskNo: int) -> dict[str, pd.Dat
         per = ler_data["config"]["physicalErrorRate"]
         featuresDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
 
-    clashesSummary = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Task {taskNo}", path=outDir / f"task{taskNo}_clashes.csv")
+    clashesSummary, clashesDf = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Task {taskNo}", path=outDir / f"task{taskNo}_clashes.csv")
 
     return {
         "task": taskNo,
@@ -775,14 +942,14 @@ def extract_task_data(root: Path, outDir: Path, taskNo: int) -> dict[str, pd.Dat
     }
 
 
-def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, featuresDf: pd.DataFrame, codes: list, **kwargs):
+def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, codes: list, **kwargs):
     plot_group_hist(
         featuresDf, f"Task {task} LER histogram",
         filepath=outDir / f"task-{task}_ler_hist.png"
     )
 
     vis_clashes(
-        clashesSummary, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
+        clashesSummary, clashesDf, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
         filepath=outDir / f"task-{task}_clashes.png",
     )
 
@@ -794,25 +961,27 @@ def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, featu
 
 def plotting(root: Path, modelPath: Path, outDir: Path):
     # Dataset info
-    for task in ["adversarial", "sampled"]:
-        print(f"\n\n-------- Task {task} --------")
-        baseData = extract_code_data(root, task)
-
-        # Code and LER distributions
-        plot_basic_info(outDir, **baseData)
+    # for task in ["adversarial", "sampled"]:
+    #     print(f"\n\n-------- Task {task} --------")
+    #     baseData = extract_code_data(root, task)
+    #
+    #     # Code and LER distributions
+    #     plot_basic_info(outDir, **baseData)
+    #
+    #     # task 1
+    #     if task == "adversarial":
+    #         print(f"\n\n-------- Task 1 --------")
+    #         predData = extract_predictions(root, modelPath, 1)
+    #         vis_task1_clashes(
+    #             baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
+    #             outDir / f"task1_clashes.png",
+    #         )
 
     # Acc
     for task in [2, 3]:
         model_names = {
-            2: [
-                "exactXgboost", "pw2Xgboost", "crossSummaryXgboost",
-                "chainMLP", "chainGp", "ourChainGpPCA", "ourChainGp",
-                "dpbr0", "dpbr16", "dpbr64", "randGuess",
-            ],
-            3: [
-                "exactXgboost", "pw2Xgboost", "crossSummaryXgboost",
-                "sdmix4", "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA"
-            ],
+            2: ALL_TASK2,
+            3: ALL_TASK3,
         }
 
         predData = extract_predictions(root, modelPath, task)

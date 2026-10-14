@@ -15,7 +15,7 @@ from bbqldpc.pathway import PathwayCounts
 from bbqldpc.features import featureRegistry, decompDpbrFeatures
 from bbqldpc.datasets.final import loadFinalManifest
 from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
-from bbqldpc import BbCodeSpec, buildBbCode
+from bbqldpc import BbCodeSpec, buildBbCode, BuiltBbCode
 from bbqldpc.evaluation import withinGroupRankTarget, withinGroupTopRelevance
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -136,6 +136,76 @@ def compute_splits(dfSplit: pd.DataFrame, taskNo: int) -> pd.DataFrame:
     return dfSplit
 
 
+def compute_pairs(codesDf: pd.DataFrame, oldPairsDf: pd.DataFrame, builtCodes: list[BuiltBbCode]) -> pd.DataFrame:
+    # Just updating the ids, really
+    newPairsDf = oldPairsDf.copy()
+
+    codesDf["oldId"] = codesDf["id"]
+    codesDf["codeId"] = [code.codeId for code in builtCodes]
+    codesDf = codesDf.set_index("oldId")
+    print(codesDf.keys(), codesDf[:3])
+
+    for side in ["left", "right"]:
+        subDf = codesDf.loc[oldPairsDf[side]].reset_index()
+        newPairsDf[f"{side}_codeId"] = subDf["codeId"]
+        for key in ["k", "distance", "group", "groupIndex"]:
+            newPairsDf[f"{side}_{key}"] = subDf[key]
+
+    newPairsDf["target"] = oldPairsDf["distinct"]
+    for key in ["k", "distance", "group", "groupIndex", "codeId"]:
+        newPairsDf[key] = np.where(
+            newPairsDf[f"left_{key}"] == newPairsDf[f"right_{key}"],
+            newPairsDf[f"left_{key}"],
+            False
+        )
+        print(key, "failed to matched within pair:", sum(newPairsDf[key] == False), "/", len(newPairsDf))
+    return newPairsDf
+
+
+def build_task1_dataset(root: Path, datasetName: str):
+    taskNo = 1
+    saveDir = root / "NEW" / f"task{taskNo}"
+    saveDir.mkdir(parents=True, exist_ok=True)
+
+    data = load_data(root, datasetName)
+    builtCodes = [buildBbCode(BbCodeSpec.fromDict(code)) for code in data["codes"]]
+    oldPairsDf = pd.DataFrame(json.loads((root / f"task{taskNo}" / "dataset.json").read_text())["pairs"])
+    pairDf = compute_pairs(data["df"], oldPairsDf, builtCodes)
+
+    exportCols = [
+        (f"{side}_{key}" if side != "" else key)
+        for side in ["left", "right", ""]
+        for key in ["k", "distance", "group", "groupIndex", "target", "codeId"]
+    ]
+    np.savez_compressed(
+        saveDir / "splits.npz",
+        **{
+            c: np.stack(pairDf[c].values)
+            for c in exportCols
+            if c in pairDf
+        },
+        allow_pickle=True,
+    )
+
+    manifest = {
+        "schemaVersion": 3,
+        "task": taskNo,
+        "codes": str(Path("codes") / datasetName / "codes.json"),
+        "data": str(Path("codes") / datasetName / data["manifest"]["splitFeatures"]),
+        "splits": "splits.npz",
+        "split_types": list(ALL_SPLITS.keys()),
+        "dpbrFeatures": {
+            split: str(Path("codes") / datasetName / data["dpbr"][target])
+            for split, (_, _, target) in ALL_SPLITS.items()
+        }
+    }
+
+    (saveDir / "dataset.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    )
+
+
+
 def build_task_dataset(root: Path, taskNo: int, datasetName: str):
     saveDir = root / "NEW" / f"task{taskNo}"
     saveDir.mkdir(parents=True, exist_ok=True)
@@ -185,5 +255,11 @@ if __name__ == "__main__":
 
     root = Path(arguments.output)
 
-    build_task_dataset(root, 2, "sampled")
-    build_task_dataset(root, 3, "sampled")
+    build_task1_dataset(root, "adversarial")
+    # build_task_dataset(root, 2, "sampled")
+    # build_task_dataset(root, 3, "sampled")
+
+
+"""
+python scripts/resplitDataset.py --output datasets
+"""
