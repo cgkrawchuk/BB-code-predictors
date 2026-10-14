@@ -72,6 +72,21 @@ CACLUCALTE_FEATURES = [
     "XTokenDist", "XTokenCov", "crossSummary", # Cross Summary
     "dpbr", "pw2", "expansion18", "chain"
 ]
+RESTRICT_PRINT_MODELS = [
+    "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "randGuess",
+] + [
+    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary"]
+] + [
+    f"{feature}Dpbr.0" for feature in ["exact", "pw2", "crossSummary"]
+] + [
+    "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
+] + [
+    f"sdmix4-{feature}-{expansion}" for feature, expansion in [
+        ("exact", "expansion18"),
+    ]
+] + [
+    f"sdmix4Dpbr-{feature}.0" for feature in ["exact", "pw2", "crossSummary"]
+]
 
 def export_fig(fig, filepath):
     plt.figure(fig.number)
@@ -615,104 +630,110 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
     resultsDf = pd.DataFrame(results).drop(columns=[f"{k}_{s}" for s in SEGMENT_NAMES for k in ["fullRegret", "fullSureness", "fullCorrectHit"]])
 
     # Compute mean of dpbr posteriors
-    for mName in dpbrPosteriorModels:
-        sampledDf = resultsDf[np.isin(resultsDf.model, [f"{mName}.{i}" for i in range(5)])].copy()
-        sampledDf["model"] = 0 # hack so we can take the mean without model names interfering
-        sampledDf = sampledDf.groupby(["fold", "split"]).mean()
-        sampledDf["model"] = mName
-        resultsDf = pd.concat([resultsDf, sampledDf.reset_index()], ignore_index=True)
+    # for mName in dpbrPosteriorModels:
+    #     sampledDf = resultsDf[np.isin(resultsDf.model, [f"{mName}.{i}" for i in range(5)])].copy()
+    #     sampledDf["model"] = 0 # hack so we can take the mean without model names interfering
+    #     sampledDf = sampledDf.groupby(["fold", "split"]).mean()
+    #     sampledDf["model"] = mName
+    #     resultsDf = pd.concat([resultsDf, sampledDf.reset_index()], ignore_index=True)
 
+    resultsDf_ = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"]).copy()
+    # Restrict plotting
+    resultsDf = resultsDf[np.isin(resultsDf.model, RESTRICT_PRINT_MODELS)].copy()
     resultsDf = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"])
 
     group_order = predDf["group"].tolist()
 
     # Restrict display folds
     restrictFold = 'D'
-    fig, axss = plt.subplots(
-        5 if taskNo == 2 else 2, len(predDf.splitName.unique()),
-        figsize=(15, 15 if taskNo == 2 else 6)
-    )
+    for restrictSegment in ["test_e", None]:
+        fig, axss = plt.subplots(
+            5 if taskNo == 2 else 2, len(predDf.splitName.unique()),
+            figsize=(15, 20 if taskNo == 2 else 8)
+        )
 
-    # Sureness and regret distributions
-    # fullResultsDf = pd.DataFrame([
-    #     {
-    #         "groupIndex": i,
-    #         "group": group_order[i],
-    #         "model": result["model"],
-    #         "split": result["split"],
-    #         "fold": result["fold"],
-    #         "segment": segment,
-    #         "regret": regret,
-    #         "sureness": sureness,
-    #         "correct": hit,
-    #     }
-    #     for result in results
-    #     for segment in SEGMENT_NAMES
-    #     for i, (regret, sureness, hit) in enumerate(zip(
-    #         result[f"fullRegret_{segment}"],
-    #         result[f"fullSureness_{segment}"],
-    #         result[f"fullCorrectHit_{segment}"],
-    #     ))
-    # ])
-    # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold)].boxplot(by=grouping_keys, column="regret", rot=0, ax=ax0, vert=False)
-    # ax0.set_title("Regret")
-    # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
-    # ax1.set_title("Sureness when correct")
+        segments = SEGMENT_NAMES if restrictSegment is None else [restrictSegment]
 
-    # Regret
-    for axId, split in enumerate(predDf.splitName.unique()):
-        ax = resultsDf.loc[(restrictFold, split,), [
-            f"{k}_{segment}"
-            for segment in SEGMENT_NAMES
-            for k in ["meanRegret"]
-        ]].plot.barh(color=COLORS, ax=axss[0][axId], title=f"Mean regret (fold {restrictFold}, split {split})")
-        ax.grid(True)
-        ax.legend(SEGMENT_NAMES)
+        # Sureness and regret distributions
+        # fullResultsDf = pd.DataFrame([
+        #     {
+        #         "groupIndex": i,
+        #         "group": group_order[i],
+        #         "model": result["model"],
+        #         "split": result["split"],
+        #         "fold": result["fold"],
+        #         "segment": segment,
+        #         "regret": regret,
+        #         "sureness": sureness,
+        #         "correct": hit,
+        #     }
+        #     for result in results
+        #     for segment in SEGMENT_NAMES
+        #     for i, (regret, sureness, hit) in enumerate(zip(
+        #         result[f"fullRegret_{segment}"],
+        #         result[f"fullSureness_{segment}"],
+        #         result[f"fullCorrectHit_{segment}"],
+        #     ))
+        # ])
+        # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold)].boxplot(by=grouping_keys, column="regret", rot=0, ax=ax0, vert=False)
+        # ax0.set_title("Regret")
+        # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
+        # ax1.set_title("Sureness when correct")
 
-        # Best hits bar chart
-        ax = resultsDf.loc[(restrictFold, split, ), [
-            f"{k}_{segment}"
-            for segment in SEGMENT_NAMES
-            for k in ["bestHitsPercent"]
-        ]].plot.barh(color=COLORS, ax=axss[1][axId], title=f"Best hits (fold {restrictFold}, split {split})")
-        ax.grid(True)
-        ax.legend(SEGMENT_NAMES)
-
-        if taskNo == 2:
-            # Spearman bar chart
-            ax = resultsDf.loc[(restrictFold, split,), [
+        for axId, split in enumerate(predDf.splitName.unique()):
+            # Regret
+            ax = resultsDf.sort_values(by=["meanRegret_test_e"]).loc[(restrictFold, split,), [
                 f"{k}_{segment}"
-                for segment in SEGMENT_NAMES
-                for k in ["meanWithinGroupSpearman"]
-            ]].plot.barh(color=COLORS, ax=axss[2][axId], title=f"Mean within group spearman correlation (fold {restrictFold}, split {split})")
+                for segment in segments
+                for k in ["meanRegret"]
+            ]].plot.barh(color=COLORS, ax=axss[0][axId], title=f"Mean regret (fold {restrictFold}, split {split})")
             ax.grid(True)
-            ax.legend(SEGMENT_NAMES)
+            ax.legend(segments)
 
-            # MSE bar chart
-            ax = resultsDf.loc[(restrictFold, split,), [
+            # Best hits bar chart
+            ax = resultsDf.sort_values(by=["bestHitsPercent_test_e"]).loc[(restrictFold, split, ), [
                 f"{k}_{segment}"
-                for segment in SEGMENT_NAMES
-                for k in ["MSE"]
-            ]].plot.barh(color=COLORS, ax=axss[3][axId], title=f"MSE (fold {restrictFold}, split {split})")
+                for segment in segments
+                for k in ["bestHitsPercent"]
+            ]].plot.barh(color=COLORS, ax=axss[1][axId], title=f"Best hits (fold {restrictFold}, split {split})")
             ax.grid(True)
-            ax.set_xlabel("MSE")
-            ax.set_xlim(1e-6, 2)
-            ax.semilogx()
-            ax.legend(SEGMENT_NAMES)
+            ax.legend(segments)
 
-            # R2 bars
-            ax = resultsDf.loc[(restrictFold, split,), [
-                f"{k}_{segment}"
-                for segment in SEGMENT_NAMES
-                for k in ["R2"]
-            ]].plot.barh(color=COLORS, ax=axss[4][axId], title=f"R2 (fold {restrictFold}, split {split})")
-            ax.grid(True)
-            ax.set_xlabel("R2")
-            ax.set_xlim(-0.1, 1.1)
-            ax.legend(SEGMENT_NAMES)
+            if taskNo == 2:
+                # Spearman bar chart
+                ax = resultsDf.sort_values(by=["meanWithinGroupSpearman_test_e"]).loc[(restrictFold, split,), [
+                    f"{k}_{segment}"
+                    for segment in segments
+                    for k in ["meanWithinGroupSpearman"]
+                ]].plot.barh(color=COLORS, ax=axss[2][axId], title=f"Mean within group spearman correlation (fold {restrictFold}, split {split})")
+                ax.grid(True)
+                ax.legend(segments)
 
-    fig.suptitle(title)
-    export_fig(fig, filepath)
+                # MSE bar chart
+                ax = resultsDf.sort_values(by=["MSE_test_e"]).loc[(restrictFold, split,), [
+                    f"{k}_{segment}"
+                    for segment in segments
+                    for k in ["MSE"]
+                ]].plot.barh(color=COLORS, ax=axss[3][axId], title=f"MSE (fold {restrictFold}, split {split})")
+                ax.grid(True)
+                ax.set_xlabel("MSE")
+                ax.set_xlim(1e-6, 2)
+                ax.semilogx()
+                ax.legend(segments)
+
+                # R2 bars
+                ax = resultsDf.sort_values(by=["R2_test_e"]).loc[(restrictFold, split,), [
+                    f"{k}_{segment}"
+                    for segment in segments
+                    for k in ["R2"]
+                ]].plot.barh(color=COLORS, ax=axss[4][axId], title=f"R2 (fold {restrictFold}, split {split})")
+                ax.grid(True)
+                ax.set_xlabel("R2")
+                ax.set_xlim(-0.1, 1.1)
+                ax.legend(segments)
+
+        fig.suptitle(title)
+        export_fig(fig, addDetailToFp(filepath, f"_{restrictSegment}" if restrictSegment is not None else ""))
 
     if taskNo == 2:
         # Raw values vs true values
@@ -783,10 +804,10 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
         fig.suptitle(title)
         export_fig(fig, addDetailToFp(filepath, "_dpbrLERpreds"))
 
-    print(resultsDf.loc[:, ["groupSize_test_e", "R2_test_e", "MSE_test_e", "meanWithinGroupSpearman_test_e", "bestHitsPercent_test_e", "meanRegret_test_e"]])
-    resultsDf.to_csv(filepath.with_suffix(".csv"))
+        print(resultsDf.loc[:, ["groupSize_test_e", "R2_test_e", "MSE_test_e", "meanWithinGroupSpearman_test_e", "bestHitsPercent_test_e", "meanRegret_test_e"]])
+        resultsDf.to_csv(filepath.with_suffix(".csv"))
 
-    return resultsDf
+    return resultsDf_
 
 
 def getCodeEquivalence(codes: list[BuiltBbCode], featuresDf: pd.DataFrame, clashesDf: pd.DataFrame):
