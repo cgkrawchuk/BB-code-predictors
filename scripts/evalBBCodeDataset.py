@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from tqdm import tqdm
 
-from plotFinalResults import compute_split_features, get_clashes_df, addDetailToFp, vis_clashes, vis_codes, plot_group_hist, CLASH_FEATURE_NAMES
+from plotFinalResults import compute_split_features, get_clashes_df, addDetailToFp, vis_clashes, vis_codes, plot_group_hist, CLASH_FEATURE_NAMES, getCodeEquivalence
 
 
 # Closest to the PER we consider
@@ -50,7 +50,7 @@ OUTPATH = Path(__file__).parent.parent / "results/finalModels/figures/"
 
 
 # CHECK_WEIGHT = (5,5)
-# CHECK_WEIGHT = (3,3)
+CHECK_WEIGHT = (3,3)
 def main():
     task = f"OS_w{CHECK_WEIGHT[0]}{CHECK_WEIGHT[1]}"
     codesPath = DATASET_PATH / f"codes_{task}.json"
@@ -127,14 +127,27 @@ def main():
 
     featuresDf = featuresDf.groupby(["codeId"]).first().reset_index()
     print("reduced to unique codes", len(featuresDf))
-    clashesSummary = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Omer-Sella dataset", path=OUTPATH / f"task{task}_clashes.csv")
+    clashesSummary, clashesDf = get_clashes_df(
+        featuresDf, CLASH_FEATURE_NAMES, f"OS dataset",
+        path=OUTPATH / f"task{task}_clashes.csv"
+    )
+
+    if clashesDf is not None:
+        tannerEq = getCodeEquivalence(
+            dedup_codes or [buildBbCode(BbCodeSpec.fromDict(code)) for code in dedup_codes_dict],
+            featuresDf, clashesDf
+        )
+        # Invert to match task 1 format
+        clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
+        print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
+
 
     plot_group_hist(
         featuresDf, f"Task {task} LER histogram",
         filepath=OUTPATH / f"task-{task}_ler_hist.png"
     )
     vis_clashes(
-        clashesSummary, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
+        clashesSummary, clashesDf, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
         filepath=OUTPATH / f"task-{task}_clashes.png",
     )
 
