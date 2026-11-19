@@ -69,7 +69,7 @@ SEED_BASE = 20276000
 ALL_TASK2 = [
     "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "randGuess",
 ] + [
-    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary"]
+    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary", "chain"]
 ] + [
     f"{feature}Dpbr" for feature in ["exact", "pw2", "crossSummary"]
 ]
@@ -313,7 +313,7 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
     data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
 
-    groupNames = np.asarray([f"{c["shape"][0]}x{c["shape"][1]}" for c in codes["codes"]])
+    groupNames = np.asarray([f'{c["shape"][0]}x{c["shape"][1]}' for c in codes["codes"]])
 
     if splitName not in splits:
         print(list(splits.keys()))
@@ -611,12 +611,16 @@ if __name__ == "__main__":
 
 """
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model nonBo
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model nonBo
+
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model all
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model crossSummaryXgboost
+
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape'
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape'
 
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model chainMLP
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model chainGp
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model all
+
+python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.03-shape' --model all
 """

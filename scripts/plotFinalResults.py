@@ -44,6 +44,19 @@ COLORSM = [
     "#770026", "#cd2449",  # Red
 ]
 
+MODEL_COLGROUPS = {
+    "sdmix4-": "#888ed1",
+    "sdmix4Dpbr": "#433D75",
+    "Dpbr.0": "#a0c88a",
+    "Dpbr.16": "#6bab73",
+    "Dpbr.64": "#4e724c",
+    "Ranker": "#cd2449",
+    "Xgboost": "#770026",
+    "ourChain": "#cd2449",
+    "chain": "#F97E7E",
+    "randGuess": BLACK,
+}
+
 MODELS = list(sorted(set(ALL_TASK2 + ALL_TASK3)))
 
 redCmap = LinearSegmentedColormap.from_list("redCmap", ["#F97E7E","#cd2449","#770026","#171616"])
@@ -72,20 +85,47 @@ CACLUCALTE_FEATURES = [
     "XTokenDist", "XTokenCov", "crossSummary", # Cross Summary
     "dpbr", "pw2", "expansion18", "chain"
 ]
-RESTRICT_PRINT_MODELS = [
-    "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "randGuess",
+RESTRICT_PRINT_MODELS_2 = [
+    "chainGp", "chainMLP",
+    "ourChainGp",
+    # "ourChainGpPCA",
+    "randGuess",
 ] + [
-    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary"]
-] + [
-    f"{feature}Dpbr.0" for feature in ["exact", "pw2", "crossSummary"]
-] + [
-    "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
-] + [
-    f"sdmix4-{feature}-{expansion}" for feature, expansion in [
-        ("exact", "expansion18"),
+    f"{feature}Xgboost"
+    for feature in [
+        # "exact", "pw2", "crossSummary",
+        "exact+pw2",
+        "pca",
+        # "exact+18"
     ]
 ] + [
-    f"sdmix4Dpbr-{feature}.0" for feature in ["exact", "pw2", "crossSummary"]
+#     f"{feature}Dpbr.0" for feature in ["exact", "pw2", "crossSummary", "exact+pw2"]
+# ] + [
+    f"exact+pw2Dpbr.{count}" for count in [0, 16, 64]
+]
+RESTRICT_PRINT_MODELS_3 = [
+    "randGuess",
+] + [
+    f"{feature}Xgboost{r}"
+    for feature in [
+        "exact", "pw2", "crossSummary",
+        "exact+pw2"
+    ]
+    for r in ["Ranker", ""]
+] + [
+    "ourChainGpProbabilityBest",
+    # "ourChainGpProbabilityBestPCA",
+] + [
+    f"sdmix4-{feature}-{expansion}" for feature, expansion in [
+        ("exact", "exact+18"),
+        # ("exact", "pw2"),
+        # ("exact+pw2", "crossSummary"),
+    ]
+] + [
+    f"sdmix4Dpbr-{feature}.0" for feature in [
+        # "exact", "pw2", "crossSummary",
+        "exact+pw2"
+    ]
 ]
 
 def export_fig(fig, filepath):
@@ -512,6 +552,15 @@ def vis_task1_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
     vis_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
 
 
+    LER_keys = [k.strip('_diff') for k in task1Clashes.keys() if ('LER' in k)]
+    for k in LER_keys:
+        # LER vs LER diff for clashing points
+        ax = task1Clashes[task1Clashes.target == 1].plot.scatter(x=k, y=f"mean {k} diff", marker=".", cmap=redCmap, logx=True, logy=True, title="LER diff distribution on paired codes")
+        ax.set_ylabel("Mean LER diff of distinct pairs")
+        ax.grid(True)
+        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-diff_{k}'))
+
+
 def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str, ax):
     """Create a sample plot for indices of a cross-validation object."""
     lw = 30  # width of each line
@@ -624,6 +673,10 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                         ),
                     }
                     extras["bestHitsPercent"] = extras["bestHits"] / extras["groups"] if extras["groups"] != 0 else 0
+
+                    if model == "randGuess":
+                        extras["meanRegret"] = extras["baseRegret"]
+
                     entry.update({f"{k}_{segment}": v for k, v in extras.items()})
                 results.append(entry)
 
@@ -639,17 +692,17 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
     resultsDf_ = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"]).copy()
     # Restrict plotting
-    resultsDf = resultsDf[np.isin(resultsDf.model, RESTRICT_PRINT_MODELS)].copy()
+    resultsDf = resultsDf[np.isin(resultsDf.model, RESTRICT_PRINT_MODELS_2 if taskNo == 2 else RESTRICT_PRINT_MODELS_3)].copy()
     resultsDf = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"])
 
     group_order = predDf["group"].tolist()
 
     # Restrict display folds
     restrictFold = 'D'
-    for restrictSegment in ["test_e", None]:
+    for restrictSegment in ["test_e", "test_f", None]:
         fig, axss = plt.subplots(
-            5 if taskNo == 2 else 2, len(predDf.splitName.unique()),
-            figsize=(15, 20 if taskNo == 2 else 8)
+            6 if taskNo == 2 else 4, len(predDf.splitName.unique()),
+            figsize=(15, 20 if taskNo == 2 else 10)
         )
 
         segments = SEGMENT_NAMES if restrictSegment is None else [restrictSegment]
@@ -679,58 +732,98 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
         # ax0.set_title("Regret")
         # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
         # ax1.set_title("Sureness when correct")
+        def _mapCol(model) -> str:
+            cs = [c for k, c in MODEL_COLGROUPS.items() if k in model]
+            if len(cs) > 0: return cs[0]
+            else:
+                print("No color group for", model)
+                return BLACK
 
         for axId, split in enumerate(predDf.splitName.unique()):
+            def _plot_sorted_bars(plotKey, sortKey, title, ax):
+                plotDf = resultsDf.sort_values(by=[sortKey]).loc[
+                    (restrictFold, split), [
+                        f"{plotKey}_{segment}"
+                        for segment in segments
+                    ]
+                ]
+                if restrictSegment is None:
+                    plotDf.plot.barh(
+                        color=COLORS, ax=ax,
+                        title=f"Mean regret (fold {restrictFold}, split {split})"
+                    )
+                else:
+                    ax.barh(
+                        plotDf.index,
+                        plotDf[f"{plotKey}_{segments[0]}"],
+                        color=[
+                            _mapCol(m)
+                            for m in plotDf.index
+                        ],
+                    )
+                ax.set_title(title)
+                ax.grid(True)
+                if restrictSegment is None:
+                    ax.legend(segments)
+                return ax
+
             # Regret
-            ax = resultsDf.sort_values(by=["meanRegret_test_e"]).loc[(restrictFold, split,), [
-                f"{k}_{segment}"
-                for segment in segments
-                for k in ["meanRegret"]
-            ]].plot.barh(color=COLORS, ax=axss[0][axId], title=f"Mean regret (fold {restrictFold}, split {split})")
-            ax.grid(True)
-            ax.legend(segments)
+            ax = _plot_sorted_bars(
+                "meanRegret", "meanRegret_test_e",
+                f"Mean regret (fold {restrictFold}, split {split})",
+                axss[0][axId]
+            )
+            ax.set_xlabel("Mean regret")
+            ax.set_xlim(0, 0.0037 * (10 if "7" in split else 1))
+
+            # Sureness
+            ax = _plot_sorted_bars(
+                "meanSureness", "meanSureness_test_e",
+                f"Mean sureness (fold {restrictFold}, split {split})",
+                axss[-1][axId]
+            )
+            ax.set_xlabel("Mean sureness")
+            ax.set_xlim(-0.1, 1)
 
             # Best hits bar chart
-            ax = resultsDf.sort_values(by=["bestHitsPercent_test_e"]).loc[(restrictFold, split, ), [
-                f"{k}_{segment}"
-                for segment in segments
-                for k in ["bestHitsPercent"]
-            ]].plot.barh(color=COLORS, ax=axss[1][axId], title=f"Best hits (fold {restrictFold}, split {split})")
-            ax.grid(True)
-            ax.legend(segments)
+            ax = _plot_sorted_bars(
+                "bestHitsPercent", "bestHitsPercent_test_e",
+                f"Best hits (fold {restrictFold}, split {split})",
+                axss[1][axId]
+            )
+            ax.set_xlabel("Best hits")
+            ax.set_xlim(0, 1 if restrictSegment is None else 0.4)
+
+            # Spearman bar chart
+            ax = _plot_sorted_bars(
+                "meanWithinGroupSpearman", "meanWithinGroupSpearman_test_e",
+                f"Mean within group spearman correlation (fold {restrictFold}, split {split})",
+                axss[2][axId]
+            )
+            ax.set_xlabel("Mean Spearman")
+            ax.set_xlim(0, 1)
 
             if taskNo == 2:
-                # Spearman bar chart
-                ax = resultsDf.sort_values(by=["meanWithinGroupSpearman_test_e"]).loc[(restrictFold, split,), [
-                    f"{k}_{segment}"
-                    for segment in segments
-                    for k in ["meanWithinGroupSpearman"]
-                ]].plot.barh(color=COLORS, ax=axss[2][axId], title=f"Mean within group spearman correlation (fold {restrictFold}, split {split})")
-                ax.grid(True)
-                ax.legend(segments)
-
                 # MSE bar chart
-                ax = resultsDf.sort_values(by=["MSE_test_e"]).loc[(restrictFold, split,), [
-                    f"{k}_{segment}"
-                    for segment in segments
-                    for k in ["MSE"]
-                ]].plot.barh(color=COLORS, ax=axss[3][axId], title=f"MSE (fold {restrictFold}, split {split})")
-                ax.grid(True)
+                ax = _plot_sorted_bars(
+                    "MSE",
+                    "MSE_test_e",
+                    f"MSE (fold {restrictFold}, split {split})",
+                    axss[3][axId]
+                )
                 ax.set_xlabel("MSE")
                 ax.set_xlim(1e-6, 2)
                 ax.semilogx()
-                ax.legend(segments)
 
                 # R2 bars
-                ax = resultsDf.sort_values(by=["R2_test_e"]).loc[(restrictFold, split,), [
-                    f"{k}_{segment}"
-                    for segment in segments
-                    for k in ["R2"]
-                ]].plot.barh(color=COLORS, ax=axss[4][axId], title=f"R2 (fold {restrictFold}, split {split})")
-                ax.grid(True)
+                ax = _plot_sorted_bars(
+                    "R2",
+                    "R2_test_e",
+                    f"R2 (fold {restrictFold}, split {split})",
+                    axss[4][axId]
+                )
                 ax.set_xlabel("R2")
                 ax.set_xlim(-0.1, 1.1)
-                ax.legend(segments)
 
         fig.suptitle(title)
         export_fig(fig, addDetailToFp(filepath, f"_{restrictSegment}" if restrictSegment is not None else ""))
@@ -758,7 +851,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     ax.plot(
                         restrictedDf.index, restrictedDf[model],
                         label=model,
-                        color=COLORSM[MODELS.index(model)]
+                        color=_mapCol(model), #COLORSM[MODELS.index(model) % len(COLORSM)]
                     )
                 ax.grid(True)
                 ax.set_ylim(1e-6 if "0.03" in splitName else 1e-3, 1)
@@ -792,7 +885,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     ax.plot(
                         restrictedDf.index, restrictedDf[model],
                         label=model,
-                        color=COLORSM[m]
+                        color=_mapCol(model), #COLORSM[m % len(COLORSM)]
                     )
                 ax.grid(True)
                 ax.set_ylim(1e-6 if "0.03" in splitName else 1e-3, 1)
@@ -804,8 +897,8 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
         fig.suptitle(title)
         export_fig(fig, addDetailToFp(filepath, "_dpbrLERpreds"))
 
-        print(resultsDf.loc[:, ["groupSize_test_e", "R2_test_e", "MSE_test_e", "meanWithinGroupSpearman_test_e", "bestHitsPercent_test_e", "meanRegret_test_e"]])
-        resultsDf.to_csv(filepath.with_suffix(".csv"))
+    print(resultsDf.loc[:, ["groupSize_test_e", "R2_test_e", "MSE_test_e", "meanWithinGroupSpearman_test_e", "bestHits_test_e", "meanRegret_test_e", "meanSureness_test_e"]])
+    resultsDf.to_csv(filepath.with_suffix(".csv"))
 
     return resultsDf_
 
@@ -982,21 +1075,21 @@ def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, clash
 
 def plotting(root: Path, modelPath: Path, outDir: Path):
     # Dataset info
-    # for task in ["adversarial", "sampled"]:
-    #     print(f"\n\n-------- Task {task} --------")
-    #     baseData = extract_code_data(root, task)
-    #
-    #     # Code and LER distributions
-    #     plot_basic_info(outDir, **baseData)
-    #
-    #     # task 1
-    #     if task == "adversarial":
-    #         print(f"\n\n-------- Task 1 --------")
-    #         predData = extract_predictions(root, modelPath, 1)
-    #         vis_task1_clashes(
-    #             baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
-    #             outDir / f"task1_clashes.png",
-    #         )
+    for task in ["adversarial", "sampled"]:
+        print(f"\n\n-------- Task {task} --------")
+        baseData = extract_code_data(root, task)
+    
+        # Code and LER distributions
+        plot_basic_info(outDir, **baseData)
+    
+        # task 1
+        if task == "adversarial":
+            print(f"\n\n-------- Task 1 --------")
+            predData = extract_predictions(root, modelPath, 1)
+            vis_task1_clashes(
+                baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
+                outDir / f"task1_clashes.png",
+            )
 
     # Acc
     for task in [2, 3]:
@@ -1035,3 +1128,36 @@ if __name__ == "__main__":
     main()
 
 # python scripts/plotFinalResults.py
+
+
+
+"""
+ranker with direct target as ranking metric
+
+
+                                             groupSize_test_e      R2_test_e  MSE_test_e  meanWithinGroupSpearman_test_e  bestHits_test_e  meanRegret_test_e  meanSureness_test_e
+fold split          model                                                                                                                                                          
+D    LER@0.03-shape crossSummaryXgboost                    12.0 -266890.180457   47.991696                        0.559412                5           0.001694             0.106492
+                    crossSummaryXgboostRanker              12.0   -7314.297251    1.315418                        0.601055                2           0.000493             0.898093
+                    exact+pw2Xgboost                       12.0 -273106.028472   49.109414                        0.618369                6           0.000488             0.078047
+                    exact+pw2XgboostRanker                 12.0   -8326.629059    1.497453                        0.620146                6           0.000407             0.710963
+                    exactXgboost                           12.0 -275291.849971   49.502463                        0.600695                5           0.000956             0.076764
+                    exactXgboostRanker                     12.0   -7640.632462    1.374099                        0.622513                4           0.000443             0.736253
+                    ourChainGpProbabilityBest              12.0    -143.944725    0.026064                        0.193408                2           0.002553             0.739781
+                    pw2Xgboost                             12.0 -269224.233528   48.411400                        0.565529                6           0.000849             0.138119
+                    pw2XgboostRanker                       12.0   -5570.113828    1.001784                        0.628024                7           0.000453             0.798075
+                    sdmix4-exact-exact+18                  12.0    -125.611459    0.022767                        0.601100                4           0.000926             0.735287
+                    sdmix4Dpbr-exact+pw2.0                 12.0    -132.213041    0.023954                        0.657248                6           0.000432             0.765208
+     LER@0.07-shape crossSummaryXgboost                    12.0   -3752.872586   14.277072                        0.679597                3           0.003993             0.310479
+                    crossSummaryXgboostRanker              12.0    -359.172286    1.369840                        0.684395                5           0.003408             1.269843
+                    exact+pw2Xgboost                       12.0   -3768.133253   14.335113                        0.711071                6           0.002335             0.291762
+                    exact+pw2XgboostRanker                 12.0    -360.188216    1.373704                        0.716280                4           0.005391             1.022921
+                    exactXgboost                           12.0   -3758.750208   14.299426                        0.697661                8           0.002441             0.313322
+                    exactXgboostRanker                     12.0    -357.987774    1.365335                        0.692062                6           0.002975             1.115926
+                    ourChainGpProbabilityBest              12.0      -7.959705    0.034076                        0.301092                5           0.014257             0.799576
+                    pw2Xgboost                             12.0   -3780.059845   14.380473                        0.721482                6           0.004227             0.241777
+                    pw2XgboostRanker                       12.0    -250.978090    0.958346                        0.717496                7           0.004084             0.901045
+                    sdmix4-exact-exact+18                  12.0      -7.244387    0.031356                        0.699934                7           0.002864             0.943798
+                    sdmix4Dpbr-exact+pw2.0                 12.0      -7.551633    0.032524                        0.710429                5           0.002823             0.927167
+
+"""

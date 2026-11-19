@@ -88,27 +88,30 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
                     predictions[mName] = np.exp(mean)
                     predictions[f"{mName}LogStd"] = standardDeviation
 
-                # if mName == "chainMLP":
-                #     chainMLP = joblib.load(foldDirectory / "chainMLP.joblib")
-                #     predictions["chainMLP"] = np.exp(evalChainMLP(
-                #         chainMLP, datasetDirectory / manifest["codes"], taskDirectory
-                #     ))
-                # if mName == "chainGp":
-                #     chainGP = joblib.load(foldDirectory / "chainGP.joblib")
-                #     chainGpMean, chainGpVar = evalChainGP(chainGP, datasetDirectory / manifest["codes"], taskDirectory)
-                #     predictions["chainGp"] = np.exp(chainGpMean)
-                #     predictions["chainGpLogStd"] = chainGpVar
+                if mName == "chainMLP":
+                    chainMLP = joblib.load(foldDirectory / "chainMLP.joblib")
+                    predictions["chainMLP"] = np.exp(evalChainMLP(
+                        chainMLP, datasetDirectory / manifest["codes"], taskDirectory
+                    ))
+                if mName == "chainGp":
+                    chainGP = joblib.load(foldDirectory / "chainGp.joblib")
+                    chainGpMean, chainGpVar = evalChainGP(chainGP, datasetDirectory / manifest["codes"], taskDirectory)
+                    predictions["chainGp"] = np.exp(chainGpMean)
+                    predictions["chainGpLogStd"] = chainGpVar
 
                 if "dpbr" in mName.lower():
                     feature_key = mName.split("Dpbr")[0]
-                    dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
-                    dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
-                    priors = dpbr.predictPriors(data[feature_key])
-                    predictions[f"{mName}.0"] = np.array([p.ler for p in priors])
-                    for counts in [16, 64]:
-                        # for i in range(5):
-                        #     predictions[f"{mName}{counts}.{i}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), counts, i))
-                        predictions[f"{mName}.{counts}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data[feature_key])), counts, 0))
+                    try:
+                        dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
+                        dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
+                        priors = dpbr.predictPriors(data[feature_key])
+                        predictions[f"{mName}.0"] = np.array([p.ler for p in priors])
+                        for counts in [16, 64]:
+                            # for i in range(5):
+                            #     predictions[f"{mName}{counts}.{i}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), counts, i))
+                            predictions[f"{mName}.{counts}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data[feature_key])), counts, 0))
+                    except Exception as e:
+                        print("No DPBR model", e)
 
             np.savez_compressed(foldDirectory / "predictions.npz", **predictions, allow_pickle=False)
             print("saved", foldDirectory / "predictions.npz")
