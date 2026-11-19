@@ -78,7 +78,7 @@ CLASH_FEATURE_NAMES = [
     "scalar", "tanner", "power", # Exact
     "XTokenDist", "XTokenCov", # Cross Summary
     "powerA", "powerB", "minAB", "maxAB", "Hx", "Hz", # dpbr
-    "pw2", "expansion18", "chain", "kd/n2",
+    "pw2", "expansion18", "chain", "kd2/n",
 ]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact
@@ -452,7 +452,15 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
         print("Equivalent clash summary")
         print(groupedDf)
         print("total counts", totals, totals[1])
-
+        print("Mean LER Diff for clashing codes")
+        LERKeys = ["LER@0.03_diff", "LER@0.07_diff"]
+        meanDiffs = {
+            feature: [np.mean(restrictedDf[restrictedDf[feature]][k]) for k in LERKeys]
+            for feature in ["pw2", "chain", "exact", "Xsummary", "combined"]
+        }
+        meanDiffs["total"] = [np.mean(restrictedDf[k]) for k in LERKeys]
+        print(pd.DataFrame(meanDiffs, index=LERKeys))
+ 
         clash_feature_keys = [
             k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
             if k in groupedDf
@@ -514,6 +522,19 @@ def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, fe
         ax.grid(True)
         export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-diff_{k}'))
 
+        # LER diff for clashing points per clash feature
+        sortedClashes = clashesDf.sort_values(by=f"{k}_diff").copy()
+        sortedClashes["pairIndex"] = np.arange(len(sortedClashes))
+        ax = sortedClashes.plot.line(x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, title="LER diff distribution on paired codes", label="LER diff", figsize=(12, 4))
+        for i, feature in enumerate(["pw2", "Xsummary", "chain", "exact"]):
+            ax.scatter(x=sortedClashes[sortedClashes[feature]].pairIndex, y=np.full(int(sum(sortedClashes[feature])), 1 / (10 **i)), marker=".", c=COLORS[i], label=f"{feature} clash")
+        ax.set_xlabel("Pair index")
+        ax.set_ylabel("LER diff of pair")
+        ax.grid(True)
+        ax.legend()
+        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_sorted-ler-diff_{k}'))
+
+
     print(clashesSummary.proportions)
     clash_feature_keys = [
         k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
@@ -554,11 +575,17 @@ def vis_task1_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
 
     LER_keys = [k.strip('_diff') for k in task1Clashes.keys() if ('LER' in k)]
     for k in LER_keys:
-        # LER vs LER diff for clashing points
-        ax = task1Clashes[task1Clashes.target == 1].plot.scatter(x=k, y=f"mean {k} diff", marker=".", cmap=redCmap, logx=True, logy=True, title="LER diff distribution on paired codes")
-        ax.set_ylabel("Mean LER diff of distinct pairs")
+        # LER diff for equivalent pairs
+        sorted1Clashes = task1Clashes.sort_values(by=f"{k}_diff")[task1Clashes.target == 1]
+        sorted1Clashes["pairIndex"] = np.arange(len(sorted1Clashes))
+        ax = sorted1Clashes.plot.line(x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, title="LER diff distribution on paired codes", label="Distinct pairs", figsize=(12, 4))
+        for i, feature in enumerate(["pw2", "Xsummary", "chain", "exact"]):
+            ax.scatter(x=sorted1Clashes[sorted1Clashes[feature]]["pairIndex"], y=np.full(int(sum(sorted1Clashes[feature])), 1 / (10 **i)), marker=".", c=COLORS[i], label=f"{feature} clash")
+        ax.set_xlabel("Pair index")
+        ax.set_ylabel("LER diff of distinct pairs")
+        ax.legend()
         ax.grid(True)
-        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-diff_{k}'))
+        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_sorted-ler-diff_{k}'))
 
 
 def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str, ax):
@@ -944,7 +971,7 @@ def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame | list[di
     featuresDf["n"] = [((code["shape"][0] * code["shape"][1]) if "shape" in code else None) for code in codes]
     featuresDf["k"] = [(code["k"] if "k" in code else None) for code in codes]
     featuresDf["d"] = [(code["distance"] if "distance" in code else None) for code in codes]
-    featuresDf["kd/n2"] = featuresDf["k"] * featuresDf["d"] / featuresDf["n"] ** 2
+    featuresDf["kd2/n"] = featuresDf["k"] * featuresDf["d"] ** 2 / featuresDf["n"]
 
     clashesSummary, clashesDf = get_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES,
@@ -1092,27 +1119,27 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
             )
 
     # Acc
-    for task in [2, 3]:
-        model_names = {
-            2: ALL_TASK2,
-            3: ALL_TASK3,
-        }
+    # for task in [2, 3]:
+    #     model_names = {
+    #         2: ALL_TASK2,
+    #         3: ALL_TASK3,
+    #     }
 
-        predData = extract_predictions(root, modelPath, task)
-        vis_splits(
-            predData["splitDf"],
-            list(predData["predDf"].splitName.unique()),
-            task,
-            outDir / f"task{task}_splits.png"
-        )
-        summary_eval_stats(
-            predData["predDf"],
-            model_names[task],
-            f"Task {task} combined scores",
-            taskNo=task,
-            # grouping_keys=["group"],
-            filepath=outDir / f"task{task}_scores.png",
-        )
+    #     predData = extract_predictions(root, modelPath, task)
+    #     vis_splits(
+    #         predData["splitDf"],
+    #         list(predData["predDf"].splitName.unique()),
+    #         task,
+    #         outDir / f"task{task}_splits.png"
+    #     )
+    #     summary_eval_stats(
+    #         predData["predDf"],
+    #         model_names[task],
+    #         f"Task {task} combined scores",
+    #         taskNo=task,
+    #         # grouping_keys=["group"],
+    #         filepath=outDir / f"task{task}_scores.png",
+    #     )
 
 
 def main() -> None:
@@ -1129,35 +1156,19 @@ if __name__ == "__main__":
 
 # python scripts/plotFinalResults.py
 
-
-
 """
-ranker with direct target as ranking metric
+Task1 pairs
+                    pw2     chain     exact  Xsummary  combined     total
+LER@0.03_diff  0.000486  0.000028  0.018105  0.000852       NaN  0.017920
+LER@0.07_diff  0.001266  0.000024  0.028406  0.002788       NaN  0.028088
 
+Adversarial
+                    pw2     chain     exact  Xsummary  combined     total
+LER@0.03_diff  0.033825  0.002414  0.034739  0.003591       NaN  0.083399
+LER@0.07_diff  0.064585  0.002595  0.057681  0.010449       NaN  0.138026
 
-                                             groupSize_test_e      R2_test_e  MSE_test_e  meanWithinGroupSpearman_test_e  bestHits_test_e  meanRegret_test_e  meanSureness_test_e
-fold split          model                                                                                                                                                          
-D    LER@0.03-shape crossSummaryXgboost                    12.0 -266890.180457   47.991696                        0.559412                5           0.001694             0.106492
-                    crossSummaryXgboostRanker              12.0   -7314.297251    1.315418                        0.601055                2           0.000493             0.898093
-                    exact+pw2Xgboost                       12.0 -273106.028472   49.109414                        0.618369                6           0.000488             0.078047
-                    exact+pw2XgboostRanker                 12.0   -8326.629059    1.497453                        0.620146                6           0.000407             0.710963
-                    exactXgboost                           12.0 -275291.849971   49.502463                        0.600695                5           0.000956             0.076764
-                    exactXgboostRanker                     12.0   -7640.632462    1.374099                        0.622513                4           0.000443             0.736253
-                    ourChainGpProbabilityBest              12.0    -143.944725    0.026064                        0.193408                2           0.002553             0.739781
-                    pw2Xgboost                             12.0 -269224.233528   48.411400                        0.565529                6           0.000849             0.138119
-                    pw2XgboostRanker                       12.0   -5570.113828    1.001784                        0.628024                7           0.000453             0.798075
-                    sdmix4-exact-exact+18                  12.0    -125.611459    0.022767                        0.601100                4           0.000926             0.735287
-                    sdmix4Dpbr-exact+pw2.0                 12.0    -132.213041    0.023954                        0.657248                6           0.000432             0.765208
-     LER@0.07-shape crossSummaryXgboost                    12.0   -3752.872586   14.277072                        0.679597                3           0.003993             0.310479
-                    crossSummaryXgboostRanker              12.0    -359.172286    1.369840                        0.684395                5           0.003408             1.269843
-                    exact+pw2Xgboost                       12.0   -3768.133253   14.335113                        0.711071                6           0.002335             0.291762
-                    exact+pw2XgboostRanker                 12.0    -360.188216    1.373704                        0.716280                4           0.005391             1.022921
-                    exactXgboost                           12.0   -3758.750208   14.299426                        0.697661                8           0.002441             0.313322
-                    exactXgboostRanker                     12.0    -357.987774    1.365335                        0.692062                6           0.002975             1.115926
-                    ourChainGpProbabilityBest              12.0      -7.959705    0.034076                        0.301092                5           0.014257             0.799576
-                    pw2Xgboost                             12.0   -3780.059845   14.380473                        0.721482                6           0.004227             0.241777
-                    pw2XgboostRanker                       12.0    -250.978090    0.958346                        0.717496                7           0.004084             0.901045
-                    sdmix4-exact-exact+18                  12.0      -7.244387    0.031356                        0.699934                7           0.002864             0.943798
-                    sdmix4Dpbr-exact+pw2.0                 12.0      -7.551633    0.032524                        0.710429                5           0.002823             0.927167
-
+Sampled
+                    pw2  chain        exact  Xsummary  combined     total
+LER@0.03_diff  0.000812    NaN     0.012589  0.000814       NaN  0.009228
+LER@0.07_diff  0.009770    NaN     0.046982  0.002889       NaN  0.049123
 """

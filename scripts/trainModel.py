@@ -441,7 +441,7 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
     data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
 
-    groupNames = np.asarray([f"{c["shape"][0]}x{c["shape"][1]}" for c in codes["codes"]])
+    groupNames = np.asarray([f'{c["shape"][0]}x{c["shape"][1]}' for c in codes["codes"]])
 
     if splitName not in splits:
         print(list(splits.keys()))
