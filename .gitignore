@@ -12,3 +12,7 @@ tutorialOutput/
 
 datasets/
 !datasets/*/codes.json
+scripts/.ipynb_checkpoints/*
+venv
+temp
+tests
