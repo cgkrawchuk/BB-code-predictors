@@ -88,45 +88,45 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
                     predictions[mName] = np.exp(mean)
                     predictions[f"{mName}LogStd"] = standardDeviation
 
-                if mName == "chainMLP":
-                    chainMLP = joblib.load(foldDirectory / "chainMLP.joblib")
-                    predictions["chainMLP"] = np.exp(evalChainMLP(
-                        chainMLP, datasetDirectory / manifest["codes"], taskDirectory
-                    ))
-                if mName == "chainGp":
-                    chainGP = joblib.load(foldDirectory / "chainGp.joblib")
-                    chainGpMean, chainGpVar = evalChainGP(chainGP, datasetDirectory / manifest["codes"], taskDirectory)
-                    predictions["chainGp"] = np.exp(chainGpMean)
-                    predictions["chainGpLogStd"] = chainGpVar
+                # if mName == "chainMLP":
+                #     chainMLP = joblib.load(foldDirectory / "chainMLP.joblib")
+                #     predictions["chainMLP"] = np.exp(evalChainMLP(
+                #         chainMLP, datasetDirectory / manifest["codes"], taskDirectory
+                #     ))
+                # if mName == "chainGp":
+                #     chainGP = joblib.load(foldDirectory / "chainGP.joblib")
+                #     chainGpMean, chainGpVar = evalChainGP(chainGP, datasetDirectory / manifest["codes"], taskDirectory)
+                #     predictions["chainGp"] = np.exp(chainGpMean)
+                #     predictions["chainGpLogStd"] = chainGpVar
 
                 if "dpbr" in mName.lower():
                     feature_key = mName.split("Dpbr")[0]
-                    try:
-                        dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
-                        dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
-                        priors = dpbr.predictPriors(data[feature_key])
-                        predictions[f"{mName}.0"] = np.array([p.ler for p in priors])
-                        for counts in [16, 64]:
-                            # for i in range(5):
-                            #     predictions[f"{mName}{counts}.{i}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), counts, i))
-                            predictions[f"{mName}.{counts}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data[feature_key])), counts, 0))
-                    except Exception as e:
-                        print("No DPBR model", e)
+                    dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
+                    dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
+                    priors = dpbr.predictPriors(data[feature_key])
+                    predictions[f"{mName}.0"] = np.array([p.ler for p in priors])
+                    for counts in [16, 64]:
+                        # for i in range(5):
+                        #     predictions[f"{mName}{counts}.{i}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), counts, i))
+                        predictions[f"{mName}.{counts}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data[feature_key])), counts, 0))
 
             np.savez_compressed(foldDirectory / "predictions.npz", **predictions, allow_pickle=False)
             print("saved", foldDirectory / "predictions.npz")
+            print("Models", predictions.keys())
+            print()
 
     return predictions
 
 
 def predictSdMixXgboost(bundle: dict, core: np.ndarray, rank: np.ndarray, groups: np.ndarray) -> np.ndarray:
     coreValues = np.asarray(core, dtype=np.float32)
-    combined = np.hstack([coreValues, np.asarray(rank, dtype=np.float32)])
+    rankValues = np.asarray(rank, dtype=np.float32)
     coreModels = bundle.get("coreModels", [])
     rankModels = bundle.get("rankModels", [])
     temperature = float(bundle["temperature"])
     coreScores = np.stack([np.asarray(model.predict(coreValues), dtype=float) for model in coreModels])
-    rankScores = np.stack([-np.asarray(model.predict(combined), dtype=float) for model in rankModels])
+    rankScores = np.stack([np.asarray(model.predict(rankValues), dtype=float) for model in rankModels])
+
     coreProbability = winnerProbabilities(coreScores, groups, temperature).mean(axis=0)
     rankProbability = winnerProbabilities(rankScores, groups, temperature).mean(axis=0)
     return 0.5 * (coreProbability + rankProbability)
@@ -216,8 +216,8 @@ def predictTask3(datasetDirectory: Path, taskDirectory: Path, modelDirectory: Pa
             for mName in ALL_TASK3:
                 if "Xgboost" in mName:
                     xgFeatures = mName.split("Xgboost")[0]
-                    xgboostModel = joblib.load(foldDirectory / f"{xgFeatures}Xgboost.joblib")
-                    predictions[f"{xgFeatures}Xgboost"] = np.asarray(xgboostModel.predict(data[xgFeatures]), dtype=float)
+                    xgboostModel = joblib.load(foldDirectory / f"{mName}.joblib")
+                    predictions[f"{mName}"] = np.asarray(xgboostModel.predict(data[xgFeatures]), dtype=float)
 
                 if "sdmix" in mName.lower():
                     model = joblib.load(foldDirectory / f"{mName}.joblib")
@@ -235,13 +235,6 @@ def predictTask3(datasetDirectory: Path, taskDirectory: Path, modelDirectory: Pa
                         for counts in dpbr.keys():
                             predictions[f"{mName}.{counts}"] = -dpbr[counts]
 
-                # dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / "dpbr", concentration=64.0)
-                # dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
-                # priors = dpbr.predictPriors(data["exact"])
-                # predictions["dpbr0"] = np.array([p.ler for p in priors])
-                # predictions["dpbr16"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 16))
-                # predictions["dpbr64"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), 64))
-
                 if mName in ["ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA"]:
                     chainState = joblib.load(foldDirectory / f"{mName}.joblib")
                     chainProbability = task3ChainProbabilityBest(chainState, data["chain"], groups)
@@ -249,6 +242,8 @@ def predictTask3(datasetDirectory: Path, taskDirectory: Path, modelDirectory: Pa
 
             np.savez_compressed(foldDirectory / "predictions.npz", **predictions, allow_pickle=False)
             print("saved", foldDirectory / "predictions.npz")
+            print("Models", predictions.keys())
+            print()
 
     return predictions
 
@@ -304,36 +299,6 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=repository / "results" / "modelReloadVerification.json")
     parser.add_argument("--tolerance", type=float, default=2e-8)
     arguments = parser.parse_args()
-
-    task2Directory = arguments.datasetRoot / "task2"
-    task3Directory = arguments.datasetRoot / "task3"
-    # report = {
-    #     "schemaVersion": 1,
-    #     "task2": comparePredictions(
-    #         predictTask2(task2Directory, arguments.modelRoot / "task2"),
-    #         task2Directory / "predictions.npz",
-    #         arguments.tolerance,
-    #     ),
-    #     "task3Replay": comparePredictions(
-    #         predictTask3Replay(task3Directory, arguments.modelRoot / "task3" / "replay"),
-    #         task3Directory / "predictions.npz",
-    #         arguments.tolerance,
-    #     ),
-    #     "task3Prospective": verifyTask3Prospective(
-    #         task3Directory,
-    #         arguments.modelRoot / "task3" / "prospective" / "sdmix4.joblib",
-    #     ),
-    # }
-    # report["passed"] = bool(
-    #     all(row["passed"] for row in report["task2"].values())
-    #     and all(row["passed"] for row in report["task3Replay"].values())
-    #     and report["task3Prospective"]["passed"]
-    # )
-    # arguments.output.parent.mkdir(parents=True, exist_ok=True)
-    # arguments.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    # print(json.dumps(report, indent=2, sort_keys=True))
-    # if not report["passed"]:
-    #     raise SystemExit(1)
 
     # arguments.output.parent.mkdir(parents=True, exist_ok=True)
     predictTask2(

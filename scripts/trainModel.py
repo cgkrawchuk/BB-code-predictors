@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 from __future__ import annotations
+from typing import Literal
 
 import faulthandler
+
+from sklearn.metrics import mean_squared_error
+
 faulthandler.enable()
 
 
 import argparse
 import json
 import math
-from datetime import datetime
 from pathlib import Path
 import sys
 
@@ -49,6 +52,12 @@ SDMIX_RANK_PARAMETERS = {
     "tree_method": "hist", "n_jobs": 1, "lambdarank_pair_method": "topk",
     "lambdarank_num_pair_per_sample": 12, "ndcg_exp_gain": False,
 }
+DPBR_PARAMETERS = {
+    "objective": "reg:squarederror", "n_estimators": 300, "max_depth": 2,
+    "learning_rate": 0.025, "min_child_weight": 6, "subsample": 0.9,
+    "colsample_bytree": 0.75, "reg_lambda": 24.0, "reg_alpha": 0.1,
+    "n_jobs": 2, "tree_method": "hist",
+}
 
 # 5 splits plus extra inter-group gen in f.
 # Reserve e for testing
@@ -69,22 +78,24 @@ SEED_BASE = 20276000
 ALL_TASK2 = [
     "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "randGuess",
 ] + [
-    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary", "chain"]
+    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary", "exact+pw2", "exact+18", "pca"]
 ] + [
-    f"{feature}Dpbr" for feature in ["exact", "pw2", "crossSummary"]
+    f"{feature}Dpbr" for feature in ["exact", "pw2", "crossSummary", "exact+pw2"]
 ]
 ALL_TASK3 = [
     "ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA",
 ] + [
-    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary"]
+    f"{feature}Xgboost{'Ranker' if isRanker else ''}"
+    for feature in ["exact", "pw2", "crossSummary", "exact+pw2"]
+    for isRanker in [False, True]
 ] + [
     f"sdmix4-{feature}-{expansion}" for feature, expansion in [
-        ("exact", "expansion18"),
-        # ("pw2", "exact"),
-        # ("exact", "crossSummary"),
+        ("exact", "exact+18"),
+        ("exact", "pw2"),
+        ("exact+pw2", "crossSummary"),
     ]
 ] + [
-    f"sdmix4Dpbr-{feature}" for feature in ["exact", "pw2", "crossSummary"]
+    f"sdmix4Dpbr-{feature}" for feature in ["exact", "pw2", "crossSummary", "exact+pw2"]
 ]
 
 
@@ -105,9 +116,12 @@ def fitDPBRModels(features: np.ndarray, dpbrFeaturePath: Path, train, valid, see
 
     fitted = {}
     for modelIndex, name in enumerate(("f", "q", "b", "ler")):
-        predictor = DPBRmodel(seed + modelIndex)
+        target = np.asarray(dpbrFeatures[name], dtype=float)
         logitTarget = logit(np.clip(np.asarray(dpbrFeatures[name], dtype=float), 1e-8, 1.0 - 1e-8))
-        predictor.fit(features[train], logitTarget[train], verbose=False)
+        predictor = fitXgboost2(
+            features, target, logitTarget, train, valid,
+            None, seed + modelIndex, DPBR_PARAMETERS, "mse",
+        )
         fitted[name] = predictor
     return fitted
 
@@ -184,23 +198,24 @@ def fitSdMix4Xgboost(
 ) -> dict:
     target = np.asarray(target, dtype=float)
     coreFeatures = np.asarray(coreFeatures, dtype=np.float32)
-    combined = np.hstack([coreFeatures, np.asarray(rankFeatures, dtype=np.float32)])
+    rankFeatures = np.asarray(rankFeatures, dtype=np.float32)
     logTarget = np.log(np.clip(target, 1e-12, None))
     coreModels = []
     rankModels = []
     for seed in range(4):
-        coreModel = xgboostRegressor(seed, SDMIX_PARAMETERS)
-        coreModel.fit(
-            coreFeatures[train, :], logTarget[train],
-            verbose=False
+        coreModel = fitXgboost3(
+            coreFeatures, target, logTarget, relevance,
+            train, valid, groups, seed + SEED_BASE, SDMIX_PARAMETERS,
+            asRanker=False,
         )
         coreModels.append(coreModel)
-        rankModel = xgboostRanker(seed, SDMIX_RANK_PARAMETERS)
-        rankModel.fit(
-            combined[train, :], relevance[train], qid=groups[train],
-            verbose=False
+        rankModel = fitXgboost3(
+            rankFeatures, target, logTarget, relevance,
+            train, valid, groups, seed + SEED_BASE, SDMIX_PARAMETERS,
+            asRanker=False,  # Ranker not helpful, just use models with extra features
         )
         rankModels.append(rankModel)
+
     return {
         "schemaVersion": 2,
         "modelType": "Xgboost",
@@ -231,7 +246,6 @@ def fitSdMix4Dpbr(
 ) -> dict:
     target = np.asarray(target, dtype=float)
     features = np.asarray(features, dtype=np.float32)
-    logTarget = np.log(np.clip(target, 1e-12, None))
     models = []
     for seed in range(4):
         model = fitDPBRModels(features, datasetDirectory / dpbrFeaturePath, train, valid, seed*10)
@@ -307,13 +321,127 @@ def fitLegacyChainGp(features: np.ndarray, logTarget: np.ndarray, trainIndices: 
 
 
 
-def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Path, modelName: str, foldName: str, splitName: str, epochs: int = 200) -> None:
+def fitXgboost3(
+        features: np.ndarray, target: np.ndarray, logTarget: np.ndarray, ranking: np.ndarray,
+        train: np.ndarray, valid: np.ndarray,
+        groups: np.ndarray, seed_base: int,
+        params: dict,
+        asRanker: bool = False,
+) -> XGBRegressor | XGBRanker:
+    bestInGroupTrain = {}
+    for group in np.unique(groups[train]):
+        indices = np.flatnonzero(groups[train] == group)
+        bestInGroupTrain[group] = target[indices].min()
+
+    targetInfo = np.stack([groups, target], axis=0)
+
+    regretTrain = target[train] - [bestInGroupTrain[group] for group in groups[train]]
+
+    def task3Loss(trueInfo: np.ndarray, predicted: np.ndarray):
+        # Use regret for the loss.
+        # Cast as MSE loss so we can hijack sklearn
+        batchGroups = targetInfo[0, train]
+        batchTarget = targetInfo[1, train]
+
+        print(predicted.shape, predicted[0])
+
+        bestPredLer = []
+        for group in np.unique(batchGroups):
+            groupIds = np.flatnonzero(batchGroups == group)
+            # print(group, groupIds, predicted[groupIds])
+            order = groupIds[np.argsort(predicted[groupIds], kind="stable")][0]
+            best = bestInGroupTrain[group]
+            regret = batchTarget[order] - best
+            bestPredLer.append(regret)
+
+        return mean_squared_error(np.zeros_like(bestPredLer), bestPredLer)
+
+
+    # Try 5 indices and pick best according to validation set
+    models = []
+    for i in range(5):
+        if asRanker:
+            model = xgboostRanker(seed_base + 20*i, params)
+            model.fit(
+                features[train], regretTrain, qid=groups[train],
+            )
+        else:
+            model = xgboostRegressor(seed_base + 20*i, params)
+            model.fit(
+                # Artificially separate the codes during training
+                # features[train], logTarget[train] * ranking[train],
+                features[train], logTarget[train],
+            )
+        models.append(model)
+
+    # Selection
+    predictedValid = [
+        model.predict(features[valid])
+        for model in models
+    ]
+    summaries = [
+        bestSelectionMetrics(target[valid], np.exp(pred), groups[valid])
+        for pred in predictedValid
+    ]
+    # Sorting is ascending by default so flip as appropriate
+    # scores = [(-s["bestHits"], s["meanRegret"], -s["meanSureness"]) for s in summaries]
+    scores = [(s["meanRegret"], -s["bestHits"], -s["meanSureness"]) for s in summaries]
+    print("(task3) Best of 5", "ranker" if asRanker else "")
+    print(sorted(enumerate(scores), key=lambda x: x[1]))
+    bestModel = models[sorted(enumerate(scores), key=lambda x: x[1])[0][0]]
+
+    return bestModel
+
+
+def fitXgboost2(
+    features: np.ndarray, target: np.ndarray, logTarget: np.ndarray,
+    train: np.ndarray, valid: np.ndarray,
+    groups: np.ndarray | None, seed_base: int,
+    params: dict,
+    selectionMetric: Literal["spearman", "mse"] = "spearman",
+) -> XGBRegressor:
+    # Try 5 indices and pick best according to validation set
+    models = []
+    for i in range(5):
+        model = xgboostRegressor(seed_base + 20 * i, params)
+        model.fit(
+            features[train], logTarget[train],
+            verbose=10
+        )
+        models.append(model)
+
+    # MSE
+    predictedValid = [
+        model.predict(features[valid])
+        for model in models
+    ]
+    mse = [
+        np.mean(np.square(pred - logTarget[valid]))
+        for pred in predictedValid
+    ]
+    # Spearman
+    if groups is not None:
+        spearman = [
+            meanWithinGroupSpearman(target[valid], np.exp(pred), groups[valid])
+            for pred in predictedValid
+        ]
+    else:
+        if selectionMetric == "spearman": raise ValueError("Spearman requires groups to evaluate")
+        spearman = [np.nan for _ in models]
+
+    print("(task 2) Best of 5")
+    print(list(zip(range(5), mse, spearman)))
+    bestModel = models[np.argmax(spearman) if selectionMetric == "spearman" else np.argmin(mse)]
+    return bestModel
+
+
+def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Path, modelName: str, foldName: str, splitName: str) -> None:
     manifest = json.load(open(taskDirectory / "dataset.json"))
     codes = json.load(open(datasetDirectory / manifest["codes"]))
     data = np.load(datasetDirectory / manifest["data"], allow_pickle=True)
     splits = np.load(taskDirectory / manifest["splits"], allow_pickle=True)
 
-    groupNames = np.asarray([f'{c["shape"][0]}x{c["shape"][1]}' for c in codes["codes"]])
+    groupNames = np.asarray([f"{c["shape"][0]}x{c["shape"][1]}" for c in codes["codes"]])
 
     if splitName not in splits:
         print(list(splits.keys()))
@@ -342,7 +470,6 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
         foldOutput = outputDirectory / f"fold{fold}" / f"split{splitName}"
         foldOutput.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().timestamp()
         for mName in requested:
             if mName == "randGuess":
                 # Guess the mean LER over the input dataset
@@ -364,11 +491,10 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     datasetDirectory / manifest["codes"],
                     taskDirectory,
                     logTarget,
-                    train, valid,
+                    train[:10], valid,
                     SEED_BASE + foldIndex,
-                    epochs=epochs,
                 )
-                joblib.dump(state, foldOutput / f"chainMLP_{timestamp}.joblib", compress=3)
+                joblib.dump(state, foldOutput / "chainMLP.joblib", compress=3)
 
             if mName == "chainGp":
                 state = fitChainGP(
@@ -376,11 +502,10 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     datasetDirectory / manifest["codes"],
                     taskDirectory,
                     logTarget,
-                    train, valid,
+                    train[:10], valid,
                     SEED_BASE + foldIndex,
-                    epochs=epochs,
                 )
-                joblib.dump(state, foldOutput / f"chainGp.joblib", compress=3)
+                joblib.dump(state, foldOutput / "chainGp.joblib", compress=3)
 
             if "dpbr" in mName.lower():
                 data_key = mName.split('Dpbr')[0]
@@ -401,35 +526,15 @@ def trainTask2(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                 if modelData.dtype == "object":
                     modelData = np.stack(modelData)
 
-                # Try 5 indices and pick best according to validation set
-                models = []
-                for i in range(5):
-                    model = xgboostRegressor(SEED_BASE + foldIndex + 20*i)
-                    model.fit(
-                        modelData[train], logTarget[train],
-                        verbose=10
-                    )
-                    joblib.dump(model, foldOutput / f"{mName}{i}_{timestamp}.joblib", compress=3)
-                    models.append(model)
+                model = fitXgboost2(
+                    modelData, target, logTarget,
+                    train, valid, groupNames,
+                    SEED_BASE + foldIndex,
+                    EXACT_PARAMETERS,
+                    "spearman"
+                )
 
-                # MSE
-                predictedValid = [
-                    model.predict(modelData[valid])
-                    for model in models
-                ]
-                mse = [
-                    np.mean(np.square(pred - logTarget[valid]))
-                    for pred in predictedValid
-                ]
-                # Spearman
-                spearman = [
-                    meanWithinGroupSpearman(target[valid], np.exp(pred), groupNames[valid])
-                    for pred in predictedValid
-                ]
-                print("Best of 5", mName)
-                print(list(zip(range(5), mse, spearman)))
-                bestModel = models[np.argmin(spearman)]
-                joblib.dump(bestModel, foldOutput / f"{mName}.joblib", compress=3)
+                joblib.dump(model, foldOutput / f"{mName}.joblib", compress=3)
             print("trained", mName)
 
         card = {
@@ -460,6 +565,7 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
 
     foldNames = [foldName] if foldName != 'all' else list(TASK3_FOLDS.keys())
     requested = ALL_TASK3 if modelName == "all" else (modelName,)
+    print("requested", requested)
 
     print(list(splits.keys()))
     target = splits[f"target_{splitName}"]
@@ -487,30 +593,16 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                 if modelData.dtype == "object":
                     modelData = np.stack(modelData)
 
-                # Try 5 indices and pick best according to validation set
-                models = []
-                for i in range(5):
-                    model = xgboostRanker(SEED_BASE + foldIndex + 20*i, SDMIX_RANK_PARAMETERS)
-                    model.fit(
-                        modelData[train], ranking[train], qid=splits["groupIndex"][train],
-                    )
-                    joblib.dump(model, foldOutput / f"{mName}{i}.joblib", compress=3)
-                    models.append(model)
-
-                # Selection
-                predictedValid = [
-                    model.predict(modelData[valid])
-                    for model in models
-                ]
-                summaries = [
-                    bestSelectionMetrics(target[valid], np.exp(pred), splits["groupIndex"][valid])
-                    for pred in predictedValid
-                ]
-                scores = [(s["bestHits"], -s["meanRegret"]) for s in summaries]
-                print("Best of 5", mName)
-                print(list(enumerate(scores)))
-                bestModel = models[np.argmax(scores)]
-                joblib.dump(bestModel, foldOutput / f"{mName}.joblib", compress=3)
+                ranker = "XgboostRanker" in mName
+                model = fitXgboost3(
+                    modelData,
+                    target, logTarget, ranking,
+                    train, valid,
+                    splits["groupIndex"],
+                    SEED_BASE + foldIndex,
+                    SDMIX_RANK_PARAMETERS if ranker else EXACT_PARAMETERS,
+                    asRanker=ranker,
+                )
 
             if mName in ["ourChainGpProbabilityBest", "ourChainGpProbabilityBestPCA"]:
                 model = fitLegacyChainGp(
@@ -543,6 +635,7 @@ def trainTask3(datasetDirectory: Path, taskDirectory: Path, outputDirectory: Pat
                     )
 
             if model is not None:
+                print("Trained", mName)
                 joblib.dump(model, foldOutput / f"{mName}.joblib", compress=3)
 
         card = {
@@ -567,13 +660,10 @@ def main() -> None:
     parser.add_argument("--model", choices=set(ALL_TASK2 + ALL_TASK3 + ["all", "nonBo"]), default="all")
     parser.add_argument("--fold", choices=(tuple(TASK2_FOLDS.keys()) + ("all",)), default="all")
     parser.add_argument("--splitName", type=str)
-    parser.add_argument("--epochs", type=int, default=200, help="Training epochs for chainMLP and chainGp")
     parser.add_argument("--scope", choices=("replay", "prospective"), default="replay")
     parser.add_argument("--task2Dataset", type=Path, default=repository / "datasets" / "task2")
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()
-    if arguments.epochs < 1:
-        parser.error("--epochs must be positive")
     manifest = json.loads((arguments.taskDirectory / "dataset.json").read_text())
     if manifest.get("schemaVersion") != 3:
         raise ValueError("trainModel.py now expects one of the final schema-version-3 datasets")
@@ -587,8 +677,7 @@ def main() -> None:
             arguments.output,
             modelName=arguments.model,
             foldName=arguments.fold,
-            splitName=arguments.splitName,
-            epochs=arguments.epochs,
+            splitName=arguments.splitName
         )
     elif task == 3:
         if arguments.model not in (ALL_TASK3 + ["all"]):
@@ -608,19 +697,14 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-
 """
 python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model nonBo
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model nonBo
-
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model all
 python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model crossSummaryXgboost
 
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape'
-python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape'
+ python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model pcaXgboost &&  python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model pcaXgboost
 
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model chainMLP
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model chainGp
-
-python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.03-shape' --model all
+ python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model nonBo &&  python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model nonBo
+ python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model all && python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.03-shape' --model all
+ 
 """
