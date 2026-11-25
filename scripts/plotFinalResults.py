@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
+from collections.abc import Iterable
 import csv
 from pathlib import Path
 import sys
@@ -9,6 +10,7 @@ import pandas as pd
 from dataclasses import dataclass
 from tqdm import tqdm
 import numpy as np
+from numpy.typing import ArrayLike
 import matplotlib.pyplot as plt
 
 from bbqldpc.features import featureRegistry, decompDpbrFeatures
@@ -19,6 +21,9 @@ from matplotlib.colors import LinearSegmentedColormap
 
 from trainModel import ALL_TASK2, ALL_TASK3
 from task1_core import rooted_isomorphic, rooted_tanner_graph
+
+pd.set_option('display.max_rows', 50)
+pd.set_option('display.max_columns', None)
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,6 +52,7 @@ COLORSM = [
 MODEL_COLGROUPS = {
     "sdmix4-": "#888ed1",
     "sdmix4Dpbr": "#433D75",
+    "Dpbr.prior": "#770026",
     "Dpbr.0": "#a0c88a",
     "Dpbr.16": "#6bab73",
     "Dpbr.64": "#4e724c",
@@ -77,13 +83,31 @@ AGG_CLASH_FEATURE_NAMES = ["combined", "exact", "Xsummary", "exactXsummary", "dp
 CLASH_FEATURE_NAMES = [
     "scalar", "tanner", "power", # Exact
     "XTokenDist", "XTokenCov", # Cross Summary
+    "GraphOrbitXspectrum",
     "powerA", "powerB", "minAB", "maxAB", "Hx", "Hz", # dpbr
     "pw2", "expansion18", "chain", "kd2/n",
 ]
+PLOT_CLASH_FEATURE_NAMES = [
+    "exact", "pw2", "Xsummary", "chain", "expansion18",
+]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact
+    "GraphOrbitXspectrum", 
     "XTokenDist", "XTokenCov", "crossSummary", # Cross Summary
-    "dpbr", "pw2", "expansion18", "chain"
+    "dpbr", "pw2", "expansion18", "chain",
+    "wl1", "wl2",
+    # "distanceBound",
+]
+PLOT_LER_MODELS = [
+    "chainGp",
+    # "chainMLP",
+    "ourChainGp",
+    "randGuess",
+    "exact+pw2Xgboost",
+    "exact+pw2Dpbr.prior",
+    "exact+pw2Dpbr.0",
+    "exact+pw2Dpbr.16",
+    "exact+pw2Dpbr.64",
 ]
 RESTRICT_PRINT_MODELS_2 = [
     "chainGp", "chainMLP",
@@ -101,7 +125,7 @@ RESTRICT_PRINT_MODELS_2 = [
 ] + [
 #     f"{feature}Dpbr.0" for feature in ["exact", "pw2", "crossSummary", "exact+pw2"]
 # ] + [
-    f"exact+pw2Dpbr.{count}" for count in [0, 16, 64]
+    f"exact+pw2Dpbr.{count}" for count in ["prior", 0, 16, 64]
 ]
 RESTRICT_PRINT_MODELS_3 = [
     "randGuess",
@@ -128,6 +152,31 @@ RESTRICT_PRINT_MODELS_3 = [
     ]
 ]
 
+REMAP_TASK = {
+    "task1": "structural discrimination",
+    1: "structural discrimination",
+    "task2": "ranking",
+    2: "ranking",
+    "task3": "selection",
+    3: "selection",
+
+    "adversarial": "Structural discrimination",
+    "sampled": "Sampled",
+}
+REMAP_MODEL_NAMES = {
+    **{
+        m: m
+        for m in set(RESTRICT_PRINT_MODELS_2 + RESTRICT_PRINT_MODELS_3)
+    }, 
+    **{
+        "ourChainGpProbabilityBest": "Chain GP",
+        "ourChainGp": "Chain GP",
+        "chainGp": "Chain GP*",
+        "chainMLP": "Chain MLP*",
+        "randGuess": "Baseline",
+    }
+}
+
 def export_fig(fig, filepath):
     plt.figure(fig.number)
     plt.tight_layout()
@@ -135,10 +184,27 @@ def export_fig(fig, filepath):
     plt.close()
     print("saved", filepath)
 
+
+def paddedStack(arrays: Iterable[ArrayLike]) -> np.ndarray:
+    if len(arrays) == 0:
+        return np.array([])
+
+    maxLen = max(len(a) for a in arrays)
+    return np.stack([
+        np.concatenate([a, np.zeros(maxLen - len(a))]) if maxLen - len(a) > 0 else a
+        for a in arrays
+    ])
+
+
 def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path) -> pd.DataFrame:
     if loadpath.exists():
         featuresDf = np.load(loadpath, allow_pickle=True)
-        featuresDf = pd.DataFrame({k: featuresDf[k].tolist() for k in featuresDf.keys()})
+
+        # Recompute
+        featuresDf = pd.DataFrame({
+            k: featuresDf[k].tolist() for k in featuresDf.keys()
+            if k not in ["Xspectrum"]  # recompute
+        })
         featuresDf.codeId = [
             str(i) for i in featuresDf.codeId
         ]
@@ -182,7 +248,7 @@ def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path
     print(split_features_df[:3])
     np.savez_compressed(
         loadpath,
-        **{c: np.stack(split_features_df[c].values) for c in split_features_df.columns},
+        **{c: paddedStack(split_features_df[c].values) for c in split_features_df.columns},
         allow_pickle=True,
     )
     print("saved features", loadpath)
@@ -429,7 +495,7 @@ def plot_group_hist(df:pd.DataFrame, title: str, filepath: Path, grouped_by: lis
 
 def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepath: Path, include_restricted: bool = False, targetKey: str = "target") -> None:
     fig, ax = plt.subplots(1,1, figsize=(10, 5))
-    ax1 = ax.twinx()
+    ax1 = ax.twiny()
 
     featuresDf = featuresDf.reset_index()
     for restrict in [False] + ([True] if include_restricted else []):
@@ -451,9 +517,11 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
 
         print("Equivalent clash summary")
         print(groupedDf)
+        groupedDf.to_csv(addDetailToFp(filepath, "_grouped" + ("-r" if include_restricted else "")).with_suffix(".csv"))
+
         print("total counts", totals, totals[1])
         print("Mean LER Diff for clashing codes")
-        LERKeys = ["LER@0.03_diff", "LER@0.07_diff"]
+        LERKeys = [k for k in restrictedDf.keys() if 'LER' in k]
         meanDiffs = {
             feature: [np.mean(restrictedDf[restrictedDf[feature]][k]) for k in LERKeys]
             for feature in ["pw2", "chain", "exact", "Xsummary", "combined"]
@@ -462,36 +530,39 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
         print(pd.DataFrame(meanDiffs, index=LERKeys))
  
         clash_feature_keys = [
-            k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
+            k for k in PLOT_CLASH_FEATURE_NAMES
             if k in groupedDf
         ]
 
         # make sure the display is aligned properly:
-        groupedDf.loc[groupedDf.index[0], clash_feature_keys].plot.bar(rot=90, color=COLORS[2], alpha=0, label="_", align="center", width=1, ax=ax)
+        groupedDf.loc[groupedDf.index[0], clash_feature_keys].plot.barh(
+            color=COLORS[2], alpha=0, label="_", align="center", width=1, ax=ax
+        )
 
         if 0 in groupedDf.index:
-            ax = groupedDf.loc[0, clash_feature_keys].plot.bar(
-                rot=90, color=COLORS[2 + int(restrict)], title="Number of clashing codes", label="Equivalent" + (" (k > 0)" if restrict else ""),
+            ax = groupedDf.loc[0, clash_feature_keys].plot.barh(
+                color=COLORS[2 + int(restrict)], title="Number of clashing codes", label="Equivalent" + (" (k > 0)" if restrict else ""),
                 align="edge", width=-0.4, ax=ax, log=True,
             )
 
         if 1 in groupedDf.index:
-            groupedDf.loc[1, clash_feature_keys].plot.bar(
-                rot=90, color=COLORS[0 + int(restrict)], title="Number of clashing codes", label="Distinct" + (" (k > 0)" if restrict else ""),
+            groupedDf.loc[1, clash_feature_keys].plot.barh(
+                color=COLORS[0 + int(restrict)], title="Number of clashing codes", label="Distinct" + (" (k > 0)" if restrict else ""),
                 align="edge", width=0.4,log=True, ax=ax1,
             )
 
 
         if not restrict:
-            ax.set_ylim(0.9, totals[0])
-            ax1.set_ylim(0.9, totals[1])
+            ax.set_xlim(0.9, totals[0])
+            ax1.set_xlim(0.9, totals[1])
         else:
-            ax.axhline(y=totals[0], color=COLORS[2+ int(restrict)], label="Total equivalent pairs, k > 0")
-            ax1.axhline(y=totals[1], color=COLORS[0+ int(restrict)], label="Total distinct pairs, k > 0")
+            ax.axvline(x=totals[0], color=COLORS[2+ int(restrict)], label="Total equivalent pairs, k > 0")
+            ax1.axvline(x=totals[1], color=COLORS[0+ int(restrict)], label="Total distinct pairs, k > 0")
 
-    ax.set_ylabel("Equivalent")
-    ax1.set_ylabel("Distinct")
-    ax.set_xlabel("Input features")
+    ax.set_xlabel("Equivalent")
+    ax1.set_xlabel("Distinct")
+    ax.grid(True)
+    ax.set_ylabel("Input features")
     ax.legend(bbox_to_anchor=(1.2, 1), loc="upper left")
     ax1.legend(bbox_to_anchor=(1.2, 0.75), loc="upper left")
     export_fig(ax.get_figure(root=True), addDetailToFp(filepath, '_counts'))
@@ -537,13 +608,13 @@ def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, fe
 
     print(clashesSummary.proportions)
     clash_feature_keys = [
-        k for k in CLASH_FEATURE_NAMES + AGG_CLASH_FEATURE_NAMES
+        k for k in PLOT_CLASH_FEATURE_NAMES
         if k in clashesSummary.proportions
     ]
-    ax1 = clashesSummary.proportions.loc[clash_feature_keys].plot.bar(rot=90, logy=True, color=COLORS[0], title=title)
+    ax1 = clashesSummary.proportions.loc[clash_feature_keys].plot.barh(logy=True, color=COLORS[0], title=title)
     ax1.grid(True)
-    ax1.set_ylim(1e-6, 1)
-    ax1.set_ylabel("Proportion of clashing codes")
+    ax1.set_xlim(1e-6, 1)
+    ax1.set_xlabel("Proportion of clashing codes")
     export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts-all'))
 
     vis_clashes_equiv(clashesDf, featuresDf, filepath, include_restricted="k" in featuresDf and 0 in featuresDf.k.unique(), targetKey="target")
@@ -579,7 +650,7 @@ def vis_task1_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
         sorted1Clashes = task1Clashes.sort_values(by=f"{k}_diff")[task1Clashes.target == 1]
         sorted1Clashes["pairIndex"] = np.arange(len(sorted1Clashes))
         ax = sorted1Clashes.plot.line(x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, title="LER diff distribution on paired codes", label="Distinct pairs", figsize=(12, 4))
-        for i, feature in enumerate(["pw2", "Xsummary", "chain", "exact"]):
+        for i, feature in enumerate(PLOT_CLASH_FEATURE_NAMES):
             ax.scatter(x=sorted1Clashes[sorted1Clashes[feature]]["pairIndex"], y=np.full(int(sum(sorted1Clashes[feature])), 1 / (10 **i)), marker=".", c=COLORS[i], label=f"{feature} clash")
         ax.set_xlabel("Pair index")
         ax.set_ylabel("LER diff of distinct pairs")
@@ -639,7 +710,7 @@ def vis_splits(splitDf: pd.DataFrame, splitNames: list[str], task: int, savepath
             split_key, f"target_{split_key}", "groupIndex",
             ax,
         )
-    fig.suptitle(f"Dataset splits for task{task}.")
+    fig.suptitle(f"Dataset splits for the {REMAP_TASK[task]} task.")
     export_fig(fig, savepath)
 
 
@@ -703,6 +774,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
                     if model == "randGuess":
                         extras["meanRegret"] = extras["baseRegret"]
+                        extras["bestHits"] = extras["baseHits"]
 
                     entry.update({f"{k}_{segment}": v for k, v in extras.items()})
                 results.append(entry)
@@ -726,7 +798,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
     # Restrict display folds
     restrictFold = 'D'
-    for restrictSegment in ["test_e", "test_f", None]:
+    for restrictSegment in ["test_e", "test_f", "valid", "train", None]:
         fig, axss = plt.subplots(
             6 if taskNo == 2 else 4, len(predDf.splitName.unique()),
             figsize=(15, 20 if taskNo == 2 else 10)
@@ -734,31 +806,6 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
         segments = SEGMENT_NAMES if restrictSegment is None else [restrictSegment]
 
-        # Sureness and regret distributions
-        # fullResultsDf = pd.DataFrame([
-        #     {
-        #         "groupIndex": i,
-        #         "group": group_order[i],
-        #         "model": result["model"],
-        #         "split": result["split"],
-        #         "fold": result["fold"],
-        #         "segment": segment,
-        #         "regret": regret,
-        #         "sureness": sureness,
-        #         "correct": hit,
-        #     }
-        #     for result in results
-        #     for segment in SEGMENT_NAMES
-        #     for i, (regret, sureness, hit) in enumerate(zip(
-        #         result[f"fullRegret_{segment}"],
-        #         result[f"fullSureness_{segment}"],
-        #         result[f"fullCorrectHit_{segment}"],
-        #     ))
-        # ])
-        # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold)].boxplot(by=grouping_keys, column="regret", rot=0, ax=ax0, vert=False)
-        # ax0.set_title("Regret")
-        # fullResultsDf[(fullResultsDf.segment == "test_e") & (fullResultsDf.fold == restrictFold) & (fullResultsDf.correct)].boxplot(by=grouping_keys, column="sureness", rot=0, ax=ax1, vert=False)
-        # ax1.set_title("Sureness when correct")
         def _mapCol(model) -> str:
             cs = [c for k, c in MODEL_COLGROUPS.items() if k in model]
             if len(cs) > 0: return cs[0]
@@ -775,10 +822,34 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     ]
                 ]
                 if restrictSegment is None:
-                    plotDf.plot.barh(
-                        color=COLORS, ax=ax,
-                        title=f"Mean regret (fold {restrictFold}, split {split})"
+                    index = [
+                        f"{REMAP_MODEL_NAMES[model]} ({REMAP_TASK[taskNo]})"
+                        for model in plotDf.index
+                    ]
+                    ax.barh(
+                        index,
+                        plotDf[f"{plotKey}_test_e"],
+                        alpha=0.5,
+                        color=[
+                            _mapCol(m)
+                            for m in plotDf.index
+                        ],
                     )
+                    for segment, marker in [("train", "x"), ("valid", "o"), ("test_f", "."), ("test_e", "|")]:
+                        ax.scatter(
+                            x=index,
+                            y=plotDf[f"{plotKey}_{segment}"],
+                            m=marker,
+                            color=[
+                                _mapCol(m)
+                                for m in plotDf.index
+                            ],
+                            label=segment,
+                        )
+                    # plotDf.plot.barh(
+                    #     color=COLORS, ax=ax,
+                    #     title=f"Mean regret (fold {restrictFold}, split {split})"
+                    # )
                 else:
                     ax.barh(
                         plotDf.index,
@@ -852,7 +923,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                 ax.set_xlabel("R2")
                 ax.set_xlim(-0.1, 1.1)
 
-        fig.suptitle(title)
+        fig.suptitle(title + " " + (restrictSegment or ""))
         export_fig(fig, addDetailToFp(filepath, f"_{restrictSegment}" if restrictSegment is not None else ""))
 
     if taskNo == 2:
@@ -871,13 +942,13 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     linestyle="--", color=BLACK,
                     label="True LER"
                 )
-                for model in modelNames:
-                    if model not in df or model not in MODELS:
+                for model in PLOT_LER_MODELS:
+                    if model not in df:
                         continue
 
                     ax.plot(
                         restrictedDf.index, restrictedDf[model],
-                        label=model,
+                        label=REMAP_MODEL_NAMES[model] + f" ({REMAP_TASK[taskNo]})",
                         color=_mapCol(model), #COLORSM[MODELS.index(model) % len(COLORSM)]
                     )
                 ax.grid(True)
@@ -911,7 +982,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
                     ax.plot(
                         restrictedDf.index, restrictedDf[model],
-                        label=model,
+                        label=REMAP_MODEL_NAMES[model] + f" ({REMAP_TASK[taskNo]})",
                         color=_mapCol(model), #COLORSM[m % len(COLORSM)]
                     )
                 ax.grid(True)
@@ -941,7 +1012,7 @@ def getCodeEquivalence(codes: list[BuiltBbCode], featuresDf: pd.DataFrame, clash
     }
 
     graphIso = []
-    for (i, entry) in clashesDf.iterrows():
+    for (i, entry) in tqdm(clashesDf.iterrows(), total=len(clashesDf)):
         # Only care if we have a clash on tanner summary:
         if entry["tanner"]:
             isIso = rooted_isomorphic(
@@ -975,11 +1046,12 @@ def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame | list[di
 
     clashesSummary, clashesDf = get_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES,
-        f"{task} codes",
+        f"{REMAP_TASK[task]} codes",
         path=basePath / "clashes.csv",
     )
 
-    if clashesDf is not None:
+    if clashesDf is not None and "target" not in clashesDf:
+        print("Computing tanner equivalence...")
         tannerEq = getCodeEquivalence(
             [buildBbCode(BbCodeSpec.fromDict(code)) for code in codes],
             featuresDf, clashesDf
@@ -987,6 +1059,8 @@ def extract_code_data(root: Path, task: str) -> dict[str, pd.DataFrame | list[di
         # Invert to match task 1 format
         clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
         print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
+
+        clashesDf.to_csv(basePath / "clashes.csv", index=False)
 
     return {
         "task": task,
@@ -1072,7 +1146,7 @@ def extract_task_data(root: Path, outDir: Path, taskNo: int) -> dict[str, pd.Dat
         per = ler_data["config"]["physicalErrorRate"]
         featuresDf[f"LER@{per}"] = [r['ler'] for r in ler_data["result"]]
 
-    clashesSummary, clashesDf = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"Task {taskNo}", path=outDir / f"task{taskNo}_clashes.csv")
+    clashesSummary, clashesDf = get_clashes_df(featuresDf, CLASH_FEATURE_NAMES, f"{REMAP_TASK[taskNo]} task", path=outDir / f"task{taskNo}_clashes.csv")
 
     return {
         "task": taskNo,
@@ -1119,27 +1193,27 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
             )
 
     # Acc
-    # for task in [2, 3]:
-    #     model_names = {
-    #         2: ALL_TASK2,
-    #         3: ALL_TASK3,
-    #     }
+    for task in [2, 3]:
+        model_names = {
+            2: ALL_TASK2,
+            3: ALL_TASK3,
+        }
 
-    #     predData = extract_predictions(root, modelPath, task)
-    #     vis_splits(
-    #         predData["splitDf"],
-    #         list(predData["predDf"].splitName.unique()),
-    #         task,
-    #         outDir / f"task{task}_splits.png"
-    #     )
-    #     summary_eval_stats(
-    #         predData["predDf"],
-    #         model_names[task],
-    #         f"Task {task} combined scores",
-    #         taskNo=task,
-    #         # grouping_keys=["group"],
-    #         filepath=outDir / f"task{task}_scores.png",
-    #     )
+        predData = extract_predictions(root, modelPath, task)
+        vis_splits(
+            predData["splitDf"],
+            list(predData["predDf"].splitName.unique()),
+            task,
+            outDir / f"task{task}_splits.png"
+        )
+        summary_eval_stats(
+            predData["predDf"],
+            model_names[task],
+            f"{REMAP_TASK[task]} task combined scores",
+            taskNo=task,
+            # grouping_keys=["group"],
+            filepath=outDir / f"task{task}_scores.png",
+        )
 
 
 def main() -> None:
@@ -1155,6 +1229,7 @@ if __name__ == "__main__":
     main()
 
 # python scripts/plotFinalResults.py
+# python scripts/plotFinalResults.py > results/plottingLogs_task23.txt
 
 """
 Task1 pairs

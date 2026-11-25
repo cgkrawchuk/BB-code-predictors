@@ -2,6 +2,8 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 import numpy as np
+import pickle
+from pathlib import Path
 
 from bbqldpc.chain import extractThreeViewChainFeatures
 from bbqldpc.fourier import extractCrossTokens, invariantPowerMultiset
@@ -10,7 +12,9 @@ from bbqldpc.tanner import countShortCycles, fastTannerSpectrum
 from bbqldpc.types import BuiltBbCode, FeatureBundle
 from bbqldpc.expansion import extractExpansion18Features
 from bbqldpc.pseudoweight import extractPw2Features
-
+from task1_core import canonical_cross_signature, build_recipe_records, exact_graph_classes
+from bbqldpc.tanner import buildTypedTannerGraph, wlHash
+from bbqldpc.discrimination import getXzWl2Histogram
 
 # record fixed length items so we can extract specific data from the features later
 FIXED_LENGTHS = {
@@ -139,6 +143,62 @@ def extractCrossTokenFeatures(code: BuiltBbCode, crossTokens: np.ndarray | None 
     return distributionStats(tokenBlock)
 
 
+CACHE_PATH = Path("./temp/graphOrbitCache.pkl")
+cachedGraphOrbitFeatures = {}
+
+def extractCrossSpectrumFeatures(code: BuiltBbCode) -> np.ndarray:
+    if CACHE_PATH.exists() and len(cachedGraphOrbitFeatures) == 0:
+        with open(CACHE_PATH, "rb") as f:
+            try:
+                cachedGraphOrbitFeatures.update(pickle.load(f))
+            except Exception as e:
+                print("Couldn't load cached graph orbits:", e)
+
+    cohortKey = (code.spec.ell, code.spec.m, len(code.spec.aSupport))
+    if cohortKey not in cachedGraphOrbitFeatures:
+        recipes = build_recipe_records(
+            support_weight=len(code.spec.aSupport),
+            shapes=[(code.spec.ell, code.spec.m)],
+            cohort_prefix="",
+        )
+        classes, checks = exact_graph_classes(recipes, "xSpectrumFeatureGeneration")
+
+        cross_cache: dict[tuple[Any, ...], tuple[int, ...]] = {}
+        for graph_class in classes:
+            cross_values: list[tuple[int, ...]] = []
+            for member in graph_class.members:
+                recipe = recipes[member]
+                key = (recipe.shape, recipe.a, recipe.b)
+                if key not in cross_cache:
+                    cross_cache[key] = canonical_cross_signature(recipe.shape, recipe.a, recipe.b)
+                cross_values.append(cross_cache[key])
+            graph_class.cross_signature = min(cross_values)
+        
+        cachedGraphOrbitFeatures[cohortKey] = (recipes, classes, checks)
+        CACHE_PATH.parent.mkdir(exist_ok=True, parents=True)
+        with open(CACHE_PATH, "wb") as f:
+            pickle.dump(cachedGraphOrbitFeatures, f)
+
+    recipes, classes, checks = cachedGraphOrbitFeatures[cohortKey]
+
+    # Find the recipe index, then find which graph class that is in
+    indices = [
+        i
+        for i, recipe in enumerate(recipes)
+        if code.canonicalPair[0] == recipe.a and code.canonicalPair[1] == recipe.b
+    ]
+    if len(indices) < 1:
+        print(f"Missing recipe for {code}")
+        return None
+    
+    index = indices[0]
+    for graph_class in classes:
+        if index in graph_class.members:
+            return np.array(graph_class.power_signature)
+    
+    return None
+
+
 def extractCrossTokenCovFeatures(code: BuiltBbCode, crossTokens: np.ndarray | None = None) -> np.ndarray:
     tokenBlock = extractCrossTokens(code.spec.ell, code.spec.m, code.spec.aSupport, code.spec.bSupport) if crossTokens is None else np.asarray(crossTokens)
     covariance = np.cov(tokenBlock, rowvar=False, ddof=0)
@@ -151,6 +211,11 @@ def extractFeatureBundle(code: BuiltBbCode) -> FeatureBundle:
     crossSummaryFeatures = extractCrossSummaryFeatures(code, exactFeatures, crossTokens)
     metadata = {"codeId": code.codeId, "shape": list(code.spec.shape), "n": code.n, "k": code.k}
     return FeatureBundle(exactFeatures, crossSummaryFeatures, crossTokens, metadata, extractDpbrFeatures(code))
+
+
+def calculateWl1Features(code: BuiltBbCode) -> np.ndarray:
+    graph = buildTypedTannerGraph(code.hx, code.hz)
+    return np.array([wlHash(graph)], dtype=object)
 
 
 FeatureCalculator = Callable[[BuiltBbCode], np.ndarray]
@@ -179,8 +244,11 @@ featureRegistry = FeatureRegistry()
 featureRegistry.register("dpbr", extractDpbrFeatures)
 featureRegistry.register("scalar", extractScalarFeatures)
 featureRegistry.register("tanner", calculateTannerSpectrumFeatures)
+featureRegistry.register("wl1", calculateWl1Features)
+featureRegistry.register("wl2", getXzWl2Histogram)
 featureRegistry.register("power", calculatePowerFeatures)
 featureRegistry.register("XTokenDist", extractCrossTokenFeatures)
+featureRegistry.register("GraphOrbitXspectrum", extractCrossSpectrumFeatures)
 featureRegistry.register("XTokenCov", extractCrossTokenCovFeatures)
 featureRegistry.register("exact", extractExactFeatures)
 featureRegistry.register("crossSummary", extractCrossSummaryFeatures)

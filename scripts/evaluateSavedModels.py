@@ -104,7 +104,9 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
                     dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
                     dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
                     priors = dpbr.predictPriors(data[feature_key])
-                    predictions[f"{mName}.0"] = np.array([p.ler for p in priors])
+                    predictions[f"{mName}.prior"] = np.array([p.ler for p in priors])
+                    predictions[f"{mName}.0"] = dpbr.predictLerFromPathways(priors)
+
                     for counts in [16, 64]:
                         # for i in range(5):
                         #     predictions[f"{mName}{counts}.{i}"] = dpbr.update(priors, pathwayCounts(dpbrData, np.arange(len(data["exact"])), counts, i))
@@ -138,6 +140,7 @@ def predictSdMixDpbr(bundle: dict, core: np.ndarray, groups: np.ndarray, dataset
     temperature = float(bundle["temperature"])
 
     coreScores = {
+        "prior": [],
         0: [],
         16: [],
         64: [],
@@ -155,7 +158,8 @@ def predictSdMixDpbr(bundle: dict, core: np.ndarray, groups: np.ndarray, dataset
         dpbrData = np.load(datasetDirectory / bundle["dpbrFeatures"])
         priors = dpbr.predictPriors(coreValues)
         predictions = np.array([p.ler for p in priors])
-        coreScores[0].append(predictions)
+        coreScores["prior"].append(predictions)
+        coreScores[0].append(dpbr.predictLerFromPathways(priors))
 
         for counts in [16, 64]:
             for i in range(1):

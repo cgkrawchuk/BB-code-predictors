@@ -123,6 +123,7 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
     topThree = 0
     regrets: list[float] = []
     baseRegrets: list[float] = []
+    baseHits: list[float] = []
     sureness: list[float] = []
     hits: list[bool] = []
     groupSizes: list[int] = []
@@ -133,6 +134,7 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
         best = float(targetValues[indices].min())
         bestIndices = set(indices[np.flatnonzero(targetValues[indices] == best)].tolist())
         hits.append(int(order[0]) in bestIndices)
+        baseHits.append(int(sum(targetValues[indices] == best)))
         topThree += int(any(int(index) in bestIndices for index in order[:3]))
         regret = float(targetValues[order[0]] - best)
         regrets.append(regret)
@@ -142,6 +144,7 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
             if regret == 0 else regret
         )
     return {
+        "baseHits": float(np.mean(baseHits)),
         "baseRegret": float(np.mean(baseRegrets)),
         "groups": len(regrets),
         "groupSize": np.mean(groupSizes).item(),

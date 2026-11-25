@@ -5,10 +5,10 @@ import numpy as np
 from bbqldpc.types import BuiltBbCode
 
 
-def combinedKdOverN2(k: int | np.ndarray, distance: int | float | np.ndarray | None, n: int | np.ndarray) -> np.ndarray:
+def combinedKd2OverN(k: int | np.ndarray, distance: int | float | np.ndarray | None, n: int | np.ndarray) -> np.ndarray:
     if distance is None:
         return np.full(np.broadcast_shapes(np.shape(k), np.shape(n)), np.nan, dtype=float)
-    return np.asarray(k, dtype=float) * np.asarray(distance, dtype=float) / np.square(np.asarray(n, dtype=float))
+    return np.asarray(k, dtype=float) * np.square(np.asarray(distance, dtype=float)) / np.asarray(n, dtype=float)
 
 
 def symmetricPairFeatures(leftFeatures: np.ndarray, rightFeatures: np.ndarray) -> np.ndarray:
@@ -112,3 +112,56 @@ def xzOverlap2WlSeparates(leftCode: BuiltBbCode, rightCode: BuiltBbCode, rounds:
         if not _histogramsMatch(colours, graphSize):
             return True
     return False
+
+
+# Make sure all graphs start from compatible colour assignments
+# Each entry is the shared palette for that round
+cachedPalettes = [
+    {
+        (tl, tr, eq, adj): tl + 2*tr + 4*eq + 8*adj
+        for tl in [0, 1]
+        for tr in [0, 1]
+        for eq in [0, 1]
+        # A hopefully very mild assumption that the adj matrix will have weight at most 10.
+        # This should be bounded by check weight
+        for adj in range(10)
+    }
+]
+
+def individualHistogramsMatch(leftColours: np.ndarray, rightColours: np.ndarray) -> bool:
+    length = int(max(leftColours.max(), rightColours.max())) + 1
+    left = np.bincount(leftColours.ravel(), minlength=length)
+    right = np.bincount(rightColours.ravel(), minlength=length)
+    return bool(np.array_equal(left, right))
+
+
+def getXzWl2Histogram(code: BuiltBbCode, rounds: int = 1) -> np.ndarray:
+    adjacency, nodeTypes = overlapGraph(code)
+    graphSize = adjacency.shape[0]
+
+    signatures = [
+        (int(nodeTypes[left]), int(nodeTypes[right]), int(left == right), int(adjacency[left, right]))
+        for left in range(graphSize)
+        for right in range(graphSize)
+    ]    
+    colours = np.asarray([cachedPalettes[0][signature] for signature in signatures], dtype=np.int32).reshape(graphSize, graphSize)
+
+    for round in range(rounds):
+        # TODO: this is dodgy for more than 1 round as round 1 length depends on all the codes in the batch
+        multiplier = int(max(cachedPalettes[round].values())) + 1
+        refined: list[tuple[int, ...]] = []
+        for left in range(graphSize):
+            first = colours[left, :].astype(np.int64)
+            for right in range(graphSize):
+                multiset = np.sort(first * multiplier + colours[:, right].astype(np.int64))
+                refined.append((int(colours[left, right]), *map(int, multiset)))
+
+        for signature in sorted(set(refined)):
+            while len(cachedPalettes) <= round+1:
+                cachedPalettes.append({})
+            if signature not in cachedPalettes[round+1]:
+                cachedPalettes[round+1][signature] = len(cachedPalettes[round+1])
+        
+        colours = np.asarray([cachedPalettes[round+1][signature] for signature in refined], dtype=np.int32).reshape(graphSize, graphSize)
+
+    return colours.reshape(-1)

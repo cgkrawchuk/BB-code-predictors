@@ -66,13 +66,17 @@ def posteriorMean(prior: float, trials: int, events: int, concentration: float =
     return float((events + concentration * prior + 0.5) / (trials + concentration + 1.0))
 
 
+def predictLerFromPathways(fallback, failureAfterFallback, failureBpConverged) -> float:
+    return fallback * failureAfterFallback + (1.0 - fallback) * failureBpConverged
+
+
 def updatePathwayPriors(priors: PathwayPriors, counts: PathwayCounts, concentration: float = 64.0) -> dict[str, float]:
     counts.validate()
     fallback = posteriorMean(priors.fallback, counts.budget, counts.fallback, concentration)
     failureAfterFallback = posteriorMean(priors.failureAfterFallback, counts.fallback, counts.failureAfterFallback, concentration)
     bpTrials = counts.budget - counts.fallback
     failureBpConverged = posteriorMean(priors.failureBpConverged, bpTrials, counts.failureBpConverged, concentration)
-    ler = fallback * failureAfterFallback + (1.0 - fallback) * failureBpConverged
+    ler = predictLerFromPathways(fallback, failureAfterFallback, failureBpConverged)
     return {
         "fallback": fallback,
         "failureAfterFallback": failureAfterFallback,
@@ -135,6 +139,12 @@ class DpbrPredictor:
             )
             for index in range(len(featureMatrix))
         ]
+
+    def predictLerFromPathways(self, priors: list[PathwayPriors]) -> np.ndarray:
+        return np.array([
+            predictLerFromPathways(prior.fallback, prior.failureAfterFallback, prior.failureBpConverged)
+            for prior in priors
+        ])
 
     def update(self, priors: list[PathwayPriors], counts: list[PathwayCounts]) -> np.ndarray:
         if len(priors) != len(counts):
