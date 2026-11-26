@@ -90,7 +90,7 @@ CLASH_FEATURE_NAMES = [
     "wl2", "wl1",
 ]
 PLOT_CLASH_FEATURE_NAMES = [
-    "exact", "pw2", "Xsummary", "chain", "expansion18",
+    "exact", "pw2", "Xsummary", "chain", "expansion18", "dbpr",
 ]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact
@@ -121,7 +121,7 @@ RESTRICT_PRINT_MODELS_2 = [
     for feature in [
         # "exact", "pw2", "crossSummary",
         "exact+pw2",
-        "pca",
+        # "pca",
         # "exact+18"
     ]
 ] + [
@@ -171,15 +171,33 @@ REMAP_MODEL_NAMES = {
         for m in set(RESTRICT_PRINT_MODELS_2 + RESTRICT_PRINT_MODELS_3 + PLOT_LER_MODELS)
     }, 
     **{
+        "randGuess": "Baseline",
+
         "ourChainGpProbabilityBest": "Chain GP",
         "ourChainGp": "Chain GP",
         "chainGp": "Chain GP*",
         "chainMLP": "Chain MLP*",
-        "randGuess": "Baseline",
+
+        "exact+pw2Xgboost": "ExactPW2 XGBoost",
+        "exact+pw2XgboostRanker": "ExactPW2 XGBoostRanker",
+
+        "sdmix4-exact-exact+18": "Exact, Exact18 SDMix4",
+        "sdmix4Dpbr-exact.0": "ExactPW2 SDMix4 DPBR-0",
+        "sdmix4Dpbr-exact.prior": "ExactPW2 SDMix4 DPBR-prior",
+
+        "exact+pw2Dpbr.0": "ExactPW2 DPBR-0",
+        "exact+pw2Dpbr.16": "ExactPW2 DPBR-16",
+        "exact+pw2Dpbr.64": "ExactPW2 DPBR-64",
+        "exact+pw2Dpbr.prior": "ExactPW2 DPBR-prior",
     }
 }
 
+SEGMENT_NAMES = ["train", "valid", "test_e", "test_f"]
+
+
 def export_fig(fig, filepath):
+    filepath.parent.mkdir(exist_ok=True)
+
     plt.figure(fig.number)
     plt.tight_layout()
     plt.savefig(filepath)
@@ -198,22 +216,29 @@ def paddedStack(arrays: Iterable[ArrayLike]) -> np.ndarray:
     ])
 
 
-def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path) -> pd.DataFrame:
+def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path, ignore_goxs: bool=True) -> pd.DataFrame:
     if loadpath.exists():
         featuresDf = np.load(loadpath, allow_pickle=True)
 
         # Recompute
         featuresDf = pd.DataFrame({
             k: featuresDf[k].tolist() for k in featuresDf.keys()
-            if k not in ["GraphOrbitXspectrum"]  # recompute
+            # if k not in ["GraphOrbitXspectrum"]  # recompute
         })
         featuresDf.codeId = [
             str(i) for i in featuresDf.codeId
         ]
-        missing = [f for f in CACLUCALTE_FEATURES if f not in featuresDf and not f == "dpbr"]
+        missing = [
+            f for f in CACLUCALTE_FEATURES 
+            if f not in featuresDf and 
+            (not f == "dpbr") and
+            (not (ignore_goxs and f == "GraphOrbitXspectrum"))
+        ]
 
     else:
         missing = CACLUCALTE_FEATURES
+        if ignore_goxs:
+            missing = [f for f in CACLUCALTE_FEATURES if f != "GraphOrbitXspectrum"]
         featuresDf = None
 
     if len(missing) == 0:
@@ -345,11 +370,12 @@ def get_clashes_df_batched(allFeaturesDf: pd.DataFrame, featureNames: list[str],
                                 # Special treatment for wl histograms
                                 individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
                                 if k == "wl2" else
-                                left[k] == right[k] # comparing the string hash
+                                int(left[k] == right[k]) # comparing the string hash
                                 if k == "wl1" else
                                 np.allclose(left[k], right[k], atol=1e-10)
                             )
                             for k in featureNames
+                            if k in allFeaturesDf
                         },
                     }
                     for _, right in allFeaturesDf.iloc[i + 1:].iterrows()
@@ -397,6 +423,13 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
         print("loaded clashes", clashesDf.keys())
     else:
         print("Computing clashes...")
+        def compare(left, right, k):
+            if k == "wl2":
+                return 1 - individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
+            if k == "wl1":
+                return 1 - (left[k] == right[k])
+            return np.allclose(left[k], right[k], atol=1e-10)
+
         LER_keys = [k for k in allFeaturesDf.keys() if 'LER' in k]
         clashes = [
             {
@@ -404,8 +437,11 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
                 "right": right.codeId,
                 **{ f"{k}_diff": abs(left[k] - right[k]) if k in allFeaturesDf else None  for k in LER_keys},
                 **{
-                    k:np.allclose(left[k], right[k], atol=1e-10)
+                    # Special treatment for wl histograms
+                    # Remember that the target label is 1 when distinct so need to invert here
+                    k: compare(left, right, k)
                     for k in featureNames
+                    if k in allFeaturesDf
                 }
             }
             for i, left in allFeaturesDf.iterrows()
@@ -526,14 +562,14 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
 
         print("Equivalent clash summary")
         print(groupedDf)
-        groupedDf.to_csv(addDetailToFp(filepath, "_grouped" + ("-r" if include_restricted else "")).with_suffix(".csv"))
+        groupedDf.to_csv(addDetailToFp(filepath, "_grouped" + ("-r" if restrict else "")).with_suffix(".csv"))
 
         print("total counts", totals, totals[1])
         print("Mean LER Diff for clashing codes")
         LERKeys = [k for k in restrictedDf.keys() if 'LER' in k]
         meanDiffs = {
             feature: [np.mean(restrictedDf[restrictedDf[feature]][k]) for k in LERKeys]
-            for feature in ["pw2", "chain", "exact", "Xsummary", "combined"]
+            for feature in ["pw2", "chain", "exact", "Xsummary", "dpbr", "kd2/n", "combined"]
         }
         meanDiffs["total"] = [np.mean(restrictedDf[k]) for k in LERKeys]
         print(pd.DataFrame(meanDiffs, index=LERKeys))
@@ -560,7 +596,6 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
                 align="edge", width=0.4,log=True, ax=ax1,
             )
 
-
         if not restrict:
             ax.set_xlim(0.9, totals[0])
             ax1.set_xlim(0.9, totals[1])
@@ -570,10 +605,11 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
 
     ax.set_xlabel("Equivalent")
     ax1.set_xlabel("Distinct")
-    ax.grid(True)
+    ax1.grid(True)
     ax.set_ylabel("Input features")
     ax.legend(bbox_to_anchor=(1.2, 1), loc="upper left")
     ax1.legend(bbox_to_anchor=(1.2, 0.75), loc="upper left")
+    ax.set_ylim(-0.5, len(clash_feature_keys) - 0.5)
     export_fig(ax.get_figure(root=True), addDetailToFp(filepath, '_counts'))
 
 
@@ -606,7 +642,9 @@ def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, fe
         sortedClashes = clashesDf.sort_values(by=f"{k}_diff").copy()
         sortedClashes["pairIndex"] = np.arange(len(sortedClashes))
         ax = sortedClashes.plot.line(x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, title="LER diff distribution on paired codes", label="LER diff", figsize=(12, 4))
-        for i, feature in enumerate(["pw2", "Xsummary", "chain", "exact"]):
+        for i, feature in enumerate(["pw2", "Xsummary", "chain", "exact", "kd2/n"]):
+            if feature not in sortedClashes:
+                continue
             ax.scatter(x=sortedClashes[sortedClashes[feature]].pairIndex, y=np.full(int(sum(sortedClashes[feature])), 1 / (10 **i)), marker=".", c=COLORS[i], label=f"{feature} clash")
         ax.set_xlabel("Pair index")
         ax.set_ylabel("LER diff of pair")
@@ -620,7 +658,7 @@ def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, fe
         k for k in PLOT_CLASH_FEATURE_NAMES
         if k in clashesSummary.proportions
     ]
-    ax1 = clashesSummary.proportions.loc[clash_feature_keys].plot.barh(logy=True, color=COLORS[0], title=title)
+    ax1 = clashesSummary.proportions.loc[clash_feature_keys].plot.barh(logx=True, color=COLORS[0], title=title)
     ax1.grid(True)
     ax1.set_xlim(1e-6, 1)
     ax1.set_xlabel("Proportion of clashing codes")
@@ -723,70 +761,71 @@ def vis_splits(splitDf: pd.DataFrame, splitNames: list[str], task: int, savepath
     export_fig(fig, savepath)
 
 
-def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, filepath: Path, taskNo: int, grouping_keys: list[str] = ["fold", "split", "model"]) -> None:
-    if len(predDf) == 0:
-        print("No df for", title)
-        return
-
+def getResultDf(predDf: pd.DataFrame, modelNames: list[str]) -> pd.DataFrame:
     results = []
-    SEGMENT_NAMES = ["train", "valid", "test_e", "test_f"]
 
-    for fold in predDf.foldName.unique():
-        if fold not in TASK2_FOLDS:
-            continue
-        for split in predDf.splitName.unique():
-            # Train/val/test splits
-            df = predDf[(predDf.splitName == split) & (predDf.foldName == fold)]
+    for task in predDf.task.unique():
+        for fold in predDf.foldName.unique():
+            if fold not in TASK2_FOLDS:
+                continue
+            for split in predDf.splitName.unique():
+                # Train/val/test splits
+                df = predDf[(predDf.task == task) & (predDf.splitName == split) & (predDf.foldName == fold)].copy()
 
-            trainSplits, validSplit, testSplits = TASK2_FOLDS[fold]
-            train = np.isin(df.split, trainSplits)
-            valid = df.split == validSplit
-            test_e = df.split == "e"
-            # For the f test split, also append the other seen pool members.
-            f_groups = set(df[df.split == 'f'].group.unique())
-            test_f = np.isin(df.split, trainSplits + ("f", ))
-            predDf.loc[(predDf.splitName == split) & (predDf.foldName == fold), f"{fold}_{split}_segment"] = np.where(
-                train, "train",
-                np.where(valid, "valid", np.where(test_e, "test_e", "test_f"))
-            )
+                trainSplits, validSplit, testSplits = TASK2_FOLDS[fold]
+                train = np.isin(df.split, trainSplits)
+                valid = df.split == validSplit
+                test_e = df.split == "e"
+                # For the f test split, also append the other seen pool members.
+                f_groups = set(df[df.split == 'f'].group.unique())
+                test_f = np.isin(df.split, trainSplits + ("f", ))
+                predDf.loc[(predDf.task == task) & (predDf.splitName == split) & (predDf.foldName == fold), f"{fold}_{split}_segment"] = np.where(
+                    train, "train",
+                    np.where(valid, "valid", np.where(test_e, "test_e", "test_f"))
+                )
 
-            # Extract per-model and per-group summary stats
-            dpbrPosteriorModels =  [mName for mName in modelNames if "dpbr" in mName.lower()]
-            dpbrPosteriorItModels = [
-                f"{mName}.{i}"
-                for mName in dpbrPosteriorModels
-                for i in ["prior", 0, 16, 64]
-            ]
-            for model in [mName for mName in modelNames if not mName in dpbrPosteriorModels] + dpbrPosteriorItModels:
-                if model not in df.columns:
-                    continue
-                entry = {
-                    "model": model,
-                    "split": split,
-                    "fold": fold,
-                }
-                for segment, indices in zip(SEGMENT_NAMES, [train, valid, test_e, test_f]):
-                    # print(segment, indices, df[indices])
-                    extras = {
-                        **bestSelectionMetrics(
-                            df[indices]["target"],
-                            df[indices][model],
-                            df[indices]["group"],
-                        ),
-                        "meanWithinGroupSpearman": meanWithinGroupSpearman(
-                            df[indices]["target"],
-                            df[indices][model],
-                            df[indices]["group"],
-                        ),
+                # Extract per-model and per-group summary stats
+                dpbrPosteriorModels =  [mName for mName in modelNames if "dpbr" in mName.lower()]
+                dpbrPosteriorItModels = [
+                    f"{mName}.{i}"
+                    for mName in dpbrPosteriorModels
+                    for i in ["prior", 0, 16, 64]
+                ]
+                for model in [mName for mName in modelNames if not mName in dpbrPosteriorModels] + dpbrPosteriorItModels:
+                    if model not in df.columns:
+                        continue
+                    entry = {
+                        "model": model,
+                        "split": split,
+                        "fold": fold,
+                        "task": task,
                     }
-                    extras["bestHitsPercent"] = extras["bestHits"] / extras["groups"] if extras["groups"] != 0 else 0
+                    for segment, indices in zip(SEGMENT_NAMES, [train, valid, test_e, test_f]):
+                        # print(segment, indices, df[indices])
+                        extras = {
+                            **bestSelectionMetrics(
+                                df[indices]["target"],
+                                df[indices][model],
+                                df[indices]["group"],
+                            ),
+                            "meanWithinGroupSpearman": meanWithinGroupSpearman(
+                                df[indices]["target"],
+                                df[indices][model],
+                                df[indices]["group"],
+                            ),
+                        }
 
-                    if model == "randGuess":
-                        extras["meanRegret"] = extras["baseRegret"]
-                        extras["bestHits"] = extras["baseHits"]
+                        extras["bestHitsPercent"] = extras["bestHits"] / extras["groups"] if extras["groups"] != 0 else 0
+                        
+                        if model == "randGuess":
+                            extras["meanRegret"] = extras["baseRegret"]
+                            extras["bestHits"] = extras["baseHits"] * extras["groups"]
+                            extras["bestHitsPercent"] = extras["baseHits"] / extras["groupSize"]
 
-                    entry.update({f"{k}_{segment}": v for k, v in extras.items()})
-                results.append(entry)
+                        extras["bestHitsStr"] = f"{extras['bestHits']}/{extras['groups']}"
+
+                        entry.update({f"{k}_{segment}": v for k, v in extras.items()})
+                    results.append(entry)
 
     resultsDf = pd.DataFrame(results).drop(columns=[f"{k}_{s}" for s in SEGMENT_NAMES for k in ["fullRegret", "fullSureness", "fullCorrectHit"]])
 
@@ -798,12 +837,30 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
     #     sampledDf["model"] = mName
     #     resultsDf = pd.concat([resultsDf, sampledDf.reset_index()], ignore_index=True)
 
-    resultsDf_ = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"]).copy()
+    resultsDf = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"]).copy()
+    return resultsDf
+
+
+def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, filepath: Path, taskNo: int, grouping_keys: list[str] = ["fold", "split", "model"]) -> None:
+    if len(predDf) == 0:
+        print("No df for", title)
+        return
+
+    resultsDf_ = getResultDf(predDf, modelNames)
+
     # Restrict plotting
     resultsDf = resultsDf[np.isin(resultsDf.model, RESTRICT_PRINT_MODELS_2 if taskNo == 2 else RESTRICT_PRINT_MODELS_3)].copy()
     resultsDf = resultsDf.set_index(["fold", "split", "model"]).sort_values(by=["fold", "split", "model"])
 
     group_order = predDf["group"].tolist()
+
+    # Isolate the DPBR model names
+    dpbrPosteriorModels =  [mName for mName in modelNames if "dpbr" in mName.lower()]
+    dpbrPosteriorItModels = [
+        f"{mName}.{i}"
+        for mName in dpbrPosteriorModels
+        for i in ["prior", 0, 16, 64]
+    ]
 
     # Restrict display folds
     restrictFold = 'D'
@@ -1127,6 +1184,7 @@ def extract_predictions(root: Path, modelPath: Path, task: int):
                 dfs.append(df)
 
         predDf = pd.concat(dfs)
+        predDf["task"] = task
         print("predictions", list(predDf.keys()))
     else:
         predDf = None
@@ -1191,7 +1249,7 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
         baseData = extract_code_data(root, task)
     
         # Code and LER distributions
-        plot_basic_info(outDir, **baseData)
+        plot_basic_info(outDir / task, **baseData)
     
         # task 1
         if task == "adversarial":
@@ -1199,7 +1257,7 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
             predData = extract_predictions(root, modelPath, 1)
             vis_task1_clashes(
                 baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
-                outDir / f"task1_clashes.png",
+                outDir / "task1" / f"task1_clashes.png",
             )
 
     # # Acc
@@ -1214,7 +1272,7 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
     #         predData["splitDf"],
     #         list(predData["predDf"].splitName.unique()),
     #         task,
-    #         outDir / f"task{task}_splits.png"
+    #         outDir / f"tassk{task}" / f"task{task}_splits.png"
     #     )
     #     summary_eval_stats(
     #         predData["predDf"],
@@ -1222,14 +1280,14 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
     #         f"{REMAP_TASK[task]} task combined scores",
     #         taskNo=task,
     #         # grouping_keys=["group"],
-    #         filepath=outDir / f"task{task}_scores.png",
+    #         filepath=outDir / f"tassk{task}" / f"task{task}_scores.png",
     #     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", type=Path, default=Path("results/finalModels"))
-    parser.add_argument("--output", type=Path, default=Path("results/finalModels/figures"))
+    parser.add_argument("--output", type=Path, default=Path("results/figures/"))
     arguments = parser.parse_args()
     arguments.output.mkdir(parents=True, exist_ok=True)
 

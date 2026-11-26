@@ -6,7 +6,7 @@ from pathlib import Path
 from tqdm import tqdm
 
 from plotFinalResults import compute_split_features, get_clashes_df, addDetailToFp, vis_clashes, vis_codes, plot_group_hist, CLASH_FEATURE_NAMES, getCodeEquivalence
-
+from task1plotting import *
 
 # Closest to the PER we consider
 ERROR_RANGES = [
@@ -46,7 +46,7 @@ MAX_ITEMS = 10000
 # Relative to this file:
 LOADPATH = Path(__file__).parent.parent / "bbCodesDataset/"
 DATASET_PATH = Path(__file__).parent.parent / "datasets/codes/omersella/"
-OUTPATH = Path(__file__).parent.parent / "results/finalModels/figures/"
+OUTPATH = Path(__file__).parent.parent / "results/figures/OS/"
 
 
 # CHECK_WEIGHT = (5,5)
@@ -108,7 +108,7 @@ def main():
         with open(lerSummaryPath, "w") as f:
             json.dump(dedup_entries, f, indent=4)
 
-    featuresDf = compute_split_features(dedup_codes or dedup_codes_dict, featuersPath)
+    featuresDf = compute_split_features(dedup_codes or dedup_codes_dict, featuersPath, ignore_goxs=True)
     print(len(featuresDf))
 
     for per in ERROR_RANGES:
@@ -127,9 +127,16 @@ def main():
 
     featuresDf = featuresDf.groupby(["codeId"]).first().reset_index()
     print("reduced to unique codes", len(featuresDf))
+    print("features", featuresDf.keys(), featuresDf.iloc[0])
+
     clashesSummary, clashesDf = get_clashes_df(
-        featuresDf, CLASH_FEATURE_NAMES, f"OS dataset",
+        featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
         path=OUTPATH / f"task{task}_clashes.csv"
+    )
+
+    rocClashesSummary, rocClashesDf = get_roc_clashes_df(
+        featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
+        path=OUTPATH / f"task{task}_clashes_roc.csv"
     )
 
     if clashesDf is not None:
@@ -140,6 +147,18 @@ def main():
         # Invert to match task 1 format
         clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
         print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
+
+
+        modelThresholds = pd.read_csv(OUTPATH / "../task1/task1_model_thresholds.csv")
+        print("Loaded model thresholds", modelThresholds)
+
+        if rocClashesDf is not None:
+            vis_threshold_clashes(
+                clashesSummary, rocClashesDf, featuresDf,
+                PLOT_CLASH_FEATURE_NAMES, f"External dataset clashes",
+                OUTPATH / f"task{task}_clashes-{method}_threshold.png",
+                modelThresholds,
+            )
 
 
     plot_group_hist(
@@ -162,4 +181,5 @@ if __name__ == "__main__":
 
 """
 python scripts/evalBBCodeDataset.py
+python scripts/evalBBCodeDataset.py > results/OSPlottingLogs.txt
 """

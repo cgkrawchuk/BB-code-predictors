@@ -36,16 +36,27 @@ DIFF_AGG = {
     "euclid": np.sum,
 }
 
-TASK1_XGBOOST_FEATURES = ["Xsummary", "exact", "pw2", "exact+expansion18", "expansion18", "crossSummary"]
-ROC_CLASH_FEATURES = ["chain", "Xsummary", "GraphOrbitXspectrum", "exact", "pw2", "expansion18"]
+TASK1_XGBOOST_FEATURES = [] #"Xsummary", "exact", "pw2", "exact+expansion18", "expansion18", "crossSummary"]
+ROC_CLASH_FEATURES = [
+    "chain", "Xsummary", "GraphOrbitXspectrum", "exact", "pw2", "expansion18", "wl2", "wl1", "dbpr",
+    # "XsummaryXgboost", "exactXgboost", "pw2Xgboost", 
+    "DirectXzWl2",
+]
+CLASH_THRESHOLD = 1e-10
 
 def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path, codes: list[BuiltBbCode], method: str="abs", baseClashes: pd.DataFrame | None = None) -> tuple[ClashSummary, pd.DataFrame | None]:
     # Can load entire dataset into memory
     if path.exists():
         clashesDf = pd.read_csv(path)
         print("loaded clashes", clashesDf.keys())
+        missing = [f for f in featureNames if f not in clashesDf]
     else:
-        print("Computing clashes...")
+        clashesDf = None
+        missing = featureNames
+
+    if len(missing) > 0:
+        print("Computing missing clashes", missing)
+
         LER_keys = [k for k in allFeaturesDf.keys() if 'LER' in k]
         clashes = [
             {
@@ -56,47 +67,55 @@ def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], des
                 **{
                     k: (
                         # Special treatment for wl histograms
-                        individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
+                        # Remember that the target label is 1 when distinct so need to invert here
+                        1 - individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
                         if k == "wl2" else
-                        left[k] == right[k] # comparing the string hash
+                        1 - (left[k] == right[k]) # comparing the string hash
                         if k == "wl1" else
                         DIFF_METHODS[method](np.asarray(left[k]), np.asarray(right[k]))
                     )
-                    for k in featureNames
+                    for k in missing
                 }
             }
-            for i, left in tqdm(allFeaturesDf.iterrows())
+            for i, left in tqdm(allFeaturesDf.iterrows(), total=len(allFeaturesDf))
             for j, right in allFeaturesDf.iloc[i + 1:].iterrows()
         ]
-        clashesDf = pd.DataFrame(clashes)
+        clashesDf_ = pd.DataFrame(clashes)
+        if clashesDf is not None:
+            clashesDf = pd.concat([clashesDf.set_index(["left", "right"]), clashesDf_.set_index(["left", "right"]).loc[:, missing]], axis=1)
+        else:
+            clashesDf = clashesDf_
 
-        # Aggregate metrics
-        clashesDf["exact"] = DIFF_AGG[method]([clashesDf[k] for k in EXACT_FEATURE_NAMES], axis=0)
-        clashesDf["Xsummary"] = DIFF_AGG[method]([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES], axis=0)
-        clashesDf["exactXsummary"] = DIFF_AGG[method]([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES + EXACT_FEATURE_NAMES], axis=0)
-        clashesDf["dpbr"] = DIFF_AGG[method]([clashesDf[k] for k in DPBR_FEATURE_NAMES], axis=0)
+    # Aggregate metrics
+    clashesDf["exact"] = DIFF_AGG[method]([clashesDf[k] for k in EXACT_FEATURE_NAMES], axis=0)
+    clashesDf["Xsummary"] = DIFF_AGG[method]([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES], axis=0)
+    clashesDf["exactXsummary"] = DIFF_AGG[method]([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES + EXACT_FEATURE_NAMES], axis=0)
+    clashesDf["dpbr"] = DIFF_AGG[method]([clashesDf[k] for k in DPBR_FEATURE_NAMES], axis=0)
 
-        clashesDf["clash_weight"] = np.sum([clashesDf[k] for k in featureNames], axis=0)
+    clashesDf["combined"] = DIFF_AGG[method]([clashesDf[k] for k in featureNames], axis=0)
+    clashesDf["clash_weight"] = np.sum([clashesDf[k] for k in featureNames], axis=0)
 
-        # Copy equivalences from another df if applicable
-        if baseClashes and "target" in baseClashes and not "target" in clashesDf:
-            baseClashes = baseClashes.set_index(["left", "right"])
-            clashesDf = clashesDf.set_index(["left", "right"])
-            clashesDf["target"] = baseClashes.target
+    # Copy equivalences from another df if applicable
+    if baseClashes and "target" in baseClashes and not "target" in clashesDf:
+        baseClashes = baseClashes.set_index(["left", "right"])
+        clashesDf = clashesDf.set_index(["left", "right"])
+        clashesDf["target"] = baseClashes.target
 
-            clashesDf = clashesDf.reset_index()
+        clashesDf = clashesDf.reset_index()
+    
+    clashesDf.to_csv(path, index=False)
+    print("saved clashes", path)
 
-        # Bonus clashes computed for pairs directly:
+    # Bonus clashes computed for pairs directly:
+    if "DirectXzWl2" not in clashesDf:
         codesDict = {
             code.codeId: code for code in codes
         }
         clashesDf["DirectXzWl2"] = [
             xzOverlap2WlSeparates(codesDict[left], codesDict[right])
-            for left, right in zip(clashesDf.left, clashesDf.right)
+            for left, right in tqdm(zip(clashesDf.left, clashesDf.right), desc="DirectXzWl2", total=len(clashesDf))
         ]
-
         clashesDf.to_csv(path, index=False)
-        print("saved clashes", path)
 
     print(f"\nClashes summary ({desc})")
     # Make sure we restrict to code ids that are present in featuresDf
@@ -149,12 +168,15 @@ def task1_roc_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
             )
             task1Clashes.append({**entry.to_dict(), "left": l, "right": r})
         else:
+            print("no clash entry found for pair")
             task1Clashes.append({
                     "left": l,
                     "right": r,
                 }
             )
     task1Clashes = pd.DataFrame(task1Clashes)
+    print("verify targets")
+    print(np.all(task1Clashes.target == taskDf.target), np.any(task1Clashes.target == taskDf.target))
     task1Clashes["target"] = taskDf.target
 
     # Train some XGboost disriminator models
@@ -179,7 +201,8 @@ def task1_roc_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
             right,
         )
 
-    vis_roc_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
+    modelThresholds = vis_roc_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
+    return modelThresholds
 
 
 def eval_task1_models(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, modelPath: Path):
@@ -198,6 +221,8 @@ def eval_task1_models(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, modelPa
 def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepath: Path, include_restricted: bool = False, targetKey: str = "target") -> None:
     fig, ax = plt.subplots(1,1, figsize=(10, 5))
 
+    print("vis roc clashes equiv df", clashesDf)
+
     featureNames = [
         k for k in ROC_CLASH_FEATURES
         if k in clashesDf
@@ -211,9 +236,11 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
     all_auc = []
     all_names = []
     for k in featureNames:
-        if np.any(np.isnan(clashesDf[k])):
+        if np.any(pd.isnull(clashesDf[k])):
+            print("Skip roc for", k, np.sum(pd.isnull(clashesDf[k])))
             continue
-        fpr, tpr, thresholds = roc_curve(targets, clashesDf[k])
+        # Distinct graphs are positive labels.
+        fpr, tpr, thresholds = roc_curve(targets, clashesDf[k], pos_label=1)
         roc_auc = auc(fpr, tpr)
         all_fpr.append(fpr)
         all_tpr.append(tpr)
@@ -223,28 +250,62 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
 
         print(k, "\t", roc_auc)
 
+    distinct = clashesDf[targets == 1]
+    equiv = clashesDf[targets == 0]
     rocDf = pd.DataFrame([
         {
             "model": name,
             "threshold": t,
             "falsePositiveRate": all_fpr[i][j],
             "truePositiveRate": all_tpr[i][j],
-            "trueDistinct": sum(clashesDf[targets == 1][name] > t),
+            "trueDistinct": sum(distinct[name] >= t),
+            "falseDistinct": sum(distinct[name] < t),
             "maxDistinct": sum(targets == 1),
-            "trueEquivalent": sum(clashesDf[targets == 0][name] < t),
+            "trueEquivalent": sum(equiv[name] < t),
+            "falseEquivalent": sum(equiv[name] >= t),
             "maxEquivalent": sum(targets == 0),
             "auc": all_auc[i],
         }
-        for i, name in enumerate(all_names)
+        for i, name in tqdm(enumerate(all_names), desc="loading roc df")
         for j, t in enumerate(all_thresholds[i])
     ])
     rocDf["accCount"] = rocDf["trueEquivalent"] + rocDf["trueDistinct"]
     rocDf["acc"] = rocDf["accCount"] / (rocDf["maxEquivalent"] + rocDf["maxDistinct"])
+
+    # # Certain models should be inverted (we can do this since the task is binary)
+    # groupedRoc = rocDf.groupby("model")["acc"].agg(["min", "max"])# rocDf.sort_values(by=["acc"]).groupby("model")
+    # inversions = 1 - groupedRoc["min"] > groupedRoc["max"]
+    # invertedModels = groupedRoc.index[inversions]
+
+    # mask = rocDf["model"].isin(invertedModels)
+    # rocDf["inverted"] = mask
+
+    # countCols = ["trueDistinct", "falseDistinct", "trueEquivalent", "falseEquivalent"]
+    # flippedCols = ["falseDistinct", "trueDistinct", "falseEquivalent", "trueEquivalent"]
+    # rocDf.loc[mask, countCols] = rocDf.loc[mask, flippedCols].to_numpy()
+
+    # rateCols = ["falsePositiveRate", "truePositiveRate"]
+    # rocDf.loc[mask, rateCols] = 1 - rocDf.loc[mask, rateCols]
+
+    # rocDf.loc[mask, "auc"] = 1 - rocDf.loc[mask, "auc"]
+    # rocDf.loc[mask, "accCount"] = (rocDf["trueEquivalent"] + rocDf["trueDistinct"]) - rocDf.loc[mask, "accCount"]
+    # rocDf.loc[mask, "acc"] = 1 - rocDf.loc[mask, "acc"]
+
+    # for i, name in enumerate(all_names):
+    #     if name in invertedModels:
+    #         all_fpr[i] = (1 - all_fpr[i])[::-1]
+    #         all_tpr[i] = (1 - all_tpr[i])[::-1]
+    #         all_auc[i] = 1 - all_auc[i]
+
+
     rocDf["truePositiveAccContrib"] = rocDf["trueEquivalent"] / (rocDf["maxEquivalent"] + rocDf["maxDistinct"])
     rocDf.to_csv(addDetailToFp(filepath, "_roc").with_suffix(".csv"))
 
+
     print("\nRoc Df")
-    print(rocDf.sort_values(by=["acc"]).groupby("model").first())
+    print(rocDf.sort_values(by=["acc"]).groupby("model").last())
+
+    modelThresholds = {}
 
     ax = None
     grouped = rocDf.sort_values(by=["threshold"]).groupby("model")
@@ -252,14 +313,16 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
         subgroup = grouped.get_group(k).reset_index()
 
         best = subgroup.iloc[subgroup.acc.idxmax()]
+        modelThresholds[k] = best.threshold
+
         n = best.maxDistinct + best.maxEquivalent
         ax = subgroup.plot.line(
             x="threshold", y="acc", color=COLORSM[i % len(COLORSM)], style=".-", ax=ax, 
-            label=f"({best.threshold:.3g}, {best.acc*100:.2f}%) {k}", 
+            label=f"({best.acc*100:.1f}%) {k}", 
             figsize=(8,5)
         )
-        # ax.semilogx()
-        # ax.set_xlim(1e-8, 10)
+        ax.semilogx()
+        ax.set_xlim(1e-4, 10)
         ax.set_ylim(-0.01, 1.01)
         ax = subgroup.plot.line(
             x="threshold", y="truePositiveAccContrib", color=COLORSM[i % len(COLORSM)], style="--", ax=ax, 
@@ -268,12 +331,12 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
         )
     ax.set_xlabel("Threshold")
     ax.set_ylabel("Accuracy")
-    ax.set_title("Accuracy vs threshold for classifying equivalent code pairs")
-    ax.axhline(y=rocDf.maxEquivalent.mean() / n, color=BLACK, linewidth=1, linestyle="--", label="Proportion of equivalent code pairs")
-    ax.axhline(y=rocDf.maxDistinct.mean() / n, color=BLACK, linewidth=1, linestyle="-", label="Proportion of distinct code pairs")
+    ax.set_title("Accuracy vs threshold for classifying distinct code pairs")
+    ax.axhline(y=rocDf.maxEquivalent.mean() / n, color=BLACK, linewidth=1, linestyle="--", label=f"Equivalent code pairs ({rocDf.maxEquivalent.mean() * 100/n:.1f}%)")
+    ax.axhline(y=rocDf.maxDistinct.mean() / n, color=BLACK, linewidth=1, linestyle="-", label=f"Distinct code pairs ({rocDf.maxDistinct.mean() * 100/n:.1f}%)")
 
     ax.grid(True)
-    ax.legend()
+    ax.legend(loc="lower left")
     export_fig(ax.get_figure(), addDetailToFp(filepath, '_acc'))
     
     
@@ -287,10 +350,23 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
     } for i, k in enumerate(all_names)])
     fig = plt.gcf()
     ax = plt.gca()
-    ax.set_title("ROC for classifying equivalent code pairs")
+    ax.set_title("ROC for classifying distinct code pairs")
+    ax.legend(loc="lower right")
     ax.grid()
-    # ax.legend(bbox_to_anchor=(1.2, 1), loc="upper left")
     export_fig(fig, addDetailToFp(filepath, '_roc'))
+
+    return modelThresholds
+
+
+def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path, modelThresholds: dict[str, float]):
+    # Vis thresholded clashes
+    LER_keys = [k for k in clashesDf.keys() if "ler" in k.lower()]
+    thresholdClashDf = clashesDf.loc[:, ["target", "left", "right"] + LER_keys].copy()
+    thresholdClashDf.loc[:, featureNames + ["combined"]] = clashesDf.loc[:, featureNames + ["combined"]] < np.repeat([[
+        modelThresholds[m] for m in featureNames
+    ]], len(thresholdClashDf), axis=0)
+
+    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title, filepath)
 
 
 
@@ -302,12 +378,12 @@ def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, p
     builtCodes = [buildBbCode(BbCodeSpec.fromDict(c)) for c in codes]
 
     splitFeaturesPath = basePath / manifest["splitFeatures"]
-    featuresDf = compute_split_features(builtCodes, loadpath=splitFeaturesPath)
+    featuresDf = compute_split_features(builtCodes, loadpath=splitFeaturesPath, ignore_goxs=task != "adversarial")
 
     # Add in agg features
     for featurename, components in [
         ("Xsummary", ("XTokenDist", "XTokenCov")),
-        ("exact+expansion18", ("exact", "XTokenCov")),
+        ("exact+expansion18", ("exact", "expansion18")),
         ("exact+Xsummary", ("exact", "Xsummary")),
         ("exact+pw2", ("exact", "pw2")),
     ]:
@@ -332,13 +408,14 @@ def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, p
     featuresDf["n"] = [((code["shape"][0] * code["shape"][1]) if "shape" in code else None) for code in codes]
     featuresDf["k"] = [(code["k"] if "k" in code else None) for code in codes]
     featuresDf["d"] = [(code["distance"] if "distance" in code else None) for code in codes]
-    featuresDf["kd2/n"] = featuresDf["k"] * featuresDf["d"] ** 2 / featuresDf["n"]
+    featuresDf["kd2/n"] = featuresDf["k"] * np.square(featuresDf["d"]) / featuresDf["n"]
 
     clashesSummary, clashesDf = get_roc_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES,
         f"{task} codes",
         path=basePath / f"clashes-{method}_roc.csv",
         codes=builtCodes,
+        method=method,
     )
 
     if clashesDf is not None and "target" not in clashesDf:
@@ -364,19 +441,22 @@ def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, p
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", type=Path, default=Path("results/finalModels"))
-    parser.add_argument("--output", type=Path, default=Path("results/finalModels/figures"))
+    parser.add_argument("--output", type=Path, default=Path("results/figures/task1/"))
     arguments = parser.parse_args()
     arguments.output.mkdir(parents=True, exist_ok=True)
 
     root = Path("./datasets").resolve()
     modelPath = Path('./models/NEW')
     outDir = arguments.output
+    outDir.parent.mkdir(exist_ok=True)
+
+    modelThresholds = None
 
     # Dataset info
     for method in DIFF_METHODS.keys():
         print(method)
-        for task in ["adversarial", "sampled"]:
-            # for task in ["adversarial"]:
+        # for task in ["adversarial", "sampled"]:
+        for task in ["adversarial"]:
             print(f"\n\n-------- Task {task} --------")
             baseData = extract_code_data(root, task, method=method)
         
@@ -384,17 +464,34 @@ if __name__ == "__main__":
             if task == "adversarial":
                 print(f"\n\n-------- Task 1 --------")
                 predData = extract_predictions(root, modelPath, 1)
-                task1_roc_clashes(
+                modelThresholds = task1_roc_clashes(
                     baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
                     outDir / f"task1_clashes-{method}.png", modelPath,
                 )
 
+                mfDf = pd.DataFrame(modelThresholds)
+                mfDf.save_csv(outDir / "task1_model_thresholds.csv")
+
+
+                # vis_threshold_clashes(
+                #     baseData["clashesSummary"], baseData["clashesDf"], baseData["featuresDf"],
+                #     PLOT_CLASH_FEATURE_NAMES, f"{REMAP_TASK[task]} dataset clashes",
+                #     outDir / f"task1_clashes-{method}_threshold.png",
+                #     modelThresholds,
+                # )
+
             clashesDf = eval_task1_models(baseData["clashesDf"], baseData["featuresDf"], modelPath)
 
-            vis_roc_clashes_equiv(
-                clashesDf, baseData["featuresDf"],
-                filepath=outDir / f"task-{task}_clashes.png",
+            vis_threshold_clashes(
+                baseData["clashesSummary"], clashesDf, baseData["featuresDf"],
+                PLOT_CLASH_FEATURE_NAMES, f"{REMAP_TASK[task]} dataset clashes",
+                outDir / f"task{task}_clashes-{method}_threshold.png",
+                modelThresholds,
             )
+            # vis_roc_clashes_equiv(
+            #     clashesDf, baseData["featuresDf"],
+            #     filepath=outDir / f"task-{task}_clashes.png",
+            # )
 
 """
 python scripts/task1plotting.py
