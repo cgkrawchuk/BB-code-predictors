@@ -106,16 +106,16 @@ def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], des
     clashesDf.to_csv(path, index=False)
     print("saved clashes", path)
 
-    # Bonus clashes computed for pairs directly:
-    if "DirectXzWl2" not in clashesDf:
-        codesDict = {
-            code.codeId: code for code in codes
-        }
-        clashesDf["DirectXzWl2"] = [
-            xzOverlap2WlSeparates(codesDict[left], codesDict[right])
-            for left, right in tqdm(zip(clashesDf.left, clashesDf.right), desc="DirectXzWl2", total=len(clashesDf))
-        ]
-        clashesDf.to_csv(path, index=False)
+    # Bonus clashes computed for pairs directly (takes ages, be warned):
+    # if "DirectXzWl2" not in clashesDf:
+    #     codesDict = {
+    #         code.codeId: code for code in codes
+    #     }
+    #     clashesDf["DirectXzWl2"] = [
+    #         xzOverlap2WlSeparates(codesDict[left], codesDict[right])
+    #         for left, right in tqdm(zip(clashesDf.left, clashesDf.right), desc="DirectXzWl2", total=len(clashesDf))
+    #     ]
+    #     clashesDf.to_csv(path, index=False)
 
     print(f"\nClashes summary ({desc})")
     # Make sure we restrict to code ids that are present in featuresDf
@@ -469,8 +469,8 @@ if __name__ == "__main__":
                     outDir / f"task1_clashes-{method}.png", modelPath,
                 )
 
-                mfDf = pd.DataFrame(modelThresholds)
-                mfDf.save_csv(outDir / "task1_model_thresholds.csv")
+                with open(outDir / "task1_model_thresholds.json", "w") as f:
+                    json.dump(modelThresholds, f)
 
 
                 # vis_threshold_clashes(

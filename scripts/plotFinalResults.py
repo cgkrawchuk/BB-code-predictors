@@ -847,6 +847,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
         return
 
     resultsDf_ = getResultDf(predDf, modelNames)
+    resultsDf = resultsDf_.copy().reset_index()
 
     # Restrict plotting
     resultsDf = resultsDf[np.isin(resultsDf.model, RESTRICT_PRINT_MODELS_2 if taskNo == 2 else RESTRICT_PRINT_MODELS_3)].copy()
@@ -1010,7 +1011,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     label="True LER"
                 )
                 for model in PLOT_LER_MODELS:
-                    if model not in df:
+                    if model not in restrictedDf:
                         continue
 
                     ax.plot(
@@ -1044,7 +1045,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     label="True LER"
                 )
                 for m,model in enumerate(dpbrPosteriorItModels + ["dpbr0"]):
-                    if model not in df or model not in REMAP_MODEL_NAMES:
+                    if model not in restrictedDf or model not in REMAP_MODEL_NAMES:
                         continue
 
                     ax.plot(
@@ -1244,44 +1245,44 @@ def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, clash
 
 def plotting(root: Path, modelPath: Path, outDir: Path):
     # Dataset info
-    for task in ["adversarial"]:#, "sampled"]:
-        print(f"\n\n-------- Task {task} --------")
-        baseData = extract_code_data(root, task)
+    # for task in ["adversarial"]:#, "sampled"]:
+    #     print(f"\n\n-------- Task {task} --------")
+    #     baseData = extract_code_data(root, task)
     
-        # Code and LER distributions
-        plot_basic_info(outDir / task, **baseData)
+    #     # Code and LER distributions
+    #     plot_basic_info(outDir / task, **baseData)
     
-        # task 1
-        if task == "adversarial":
-            print(f"\n\n-------- Task 1 --------")
-            predData = extract_predictions(root, modelPath, 1)
-            vis_task1_clashes(
-                baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
-                outDir / "task1" / f"task1_clashes.png",
-            )
+    #     # task 1
+    #     if task == "adversarial":
+    #         print(f"\n\n-------- Task 1 --------")
+    #         predData = extract_predictions(root, modelPath, 1)
+    #         vis_task1_clashes(
+    #             baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
+    #             outDir / "task1" / f"task1_clashes.png",
+    #         )
 
     # # Acc
-    # for task in [2, 3]:
-    #     model_names = {
-    #         2: ALL_TASK2,
-    #         3: ALL_TASK3,
-    #     }
+    for task in [2, 3]:
+        model_names = {
+            2: ALL_TASK2,
+            3: ALL_TASK3,
+        }
 
-    #     predData = extract_predictions(root, modelPath, task)
-    #     vis_splits(
-    #         predData["splitDf"],
-    #         list(predData["predDf"].splitName.unique()),
-    #         task,
-    #         outDir / f"tassk{task}" / f"task{task}_splits.png"
-    #     )
-    #     summary_eval_stats(
-    #         predData["predDf"],
-    #         model_names[task],
-    #         f"{REMAP_TASK[task]} task combined scores",
-    #         taskNo=task,
-    #         # grouping_keys=["group"],
-    #         filepath=outDir / f"tassk{task}" / f"task{task}_scores.png",
-    #     )
+        predData = extract_predictions(root, modelPath, task)
+        vis_splits(
+            predData["splitDf"],
+            list(predData["predDf"].splitName.unique()),
+            task,
+            outDir / f"tassk{task}" / f"task{task}_splits.png"
+        )
+        summary_eval_stats(
+            predData["predDf"],
+            model_names[task],
+            f"{REMAP_TASK[task]} task combined scores",
+            taskNo=task,
+            # grouping_keys=["group"],
+            filepath=outDir / f"tassk{task}" / f"task{task}_scores.png",
+        )
 
 
 def main() -> None:
