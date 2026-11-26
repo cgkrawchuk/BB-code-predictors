@@ -82,3 +82,11 @@ def canonicalPair(ell: int, m: int, aSupport: Sequence[Point], bSupport: Sequenc
 def stableCodeId(ell: int, m: int, canonicalSupports: tuple[Support, Support]) -> str:
     payload = json.dumps({"shape": [ell, m], "canonical": canonicalSupports}, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()[:20]
+
+
+def mapSupportsToSortedFactors(ell: int, m: int, aSupport: Sequence[Point], bSupport: Sequence[Point]) -> tuple[int, int, Sequence[Point], Sequence[Point]]:
+    # Lexicographic ordering of the factors. (Not computing the invariant factors)
+    if ell < m:
+        return ell, m, aSupport, bSupport
+
+    return m, ell, tuple((y, x) for (x, y) in aSupport), tuple((y,x) for (x,y) in bSupport)

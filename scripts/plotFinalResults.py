@@ -17,6 +17,7 @@ from bbqldpc.features import featureRegistry, decompDpbrFeatures
 from bbqldpc.datasets.final import loadFinalManifest
 from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
 from bbqldpc import BbCodeSpec, buildBbCode, BuiltBbCode
+from bbqldpc.discrimination import individualHistogramsMatch
 from matplotlib.colors import LinearSegmentedColormap
 
 from trainModel import ALL_TASK2, ALL_TASK3
@@ -50,16 +51,16 @@ COLORSM = [
 ]
 
 MODEL_COLGROUPS = {
-    "sdmix4-": "#888ed1",
-    "sdmix4Dpbr": "#433D75",
+    "sdmix4-": "#a0c88a",
+    "sdmix4Dpbr": "#4e724c",
     "Dpbr.prior": "#770026",
     "Dpbr.0": "#a0c88a",
     "Dpbr.16": "#6bab73",
     "Dpbr.64": "#4e724c",
     "Ranker": "#cd2449",
     "Xgboost": "#770026",
-    "ourChain": "#cd2449",
-    "chain": "#F97E7E",
+    "ourChain": "#888ed1",
+    "chain": "#433D75",
     "randGuess": BLACK,
 }
 
@@ -86,6 +87,7 @@ CLASH_FEATURE_NAMES = [
     "GraphOrbitXspectrum",
     "powerA", "powerB", "minAB", "maxAB", "Hx", "Hz", # dpbr
     "pw2", "expansion18", "chain", "kd2/n",
+    "wl2", "wl1",
 ]
 PLOT_CLASH_FEATURE_NAMES = [
     "exact", "pw2", "Xsummary", "chain", "expansion18",
@@ -132,7 +134,7 @@ RESTRICT_PRINT_MODELS_3 = [
 ] + [
     f"{feature}Xgboost{r}"
     for feature in [
-        "exact", "pw2", "crossSummary",
+        # "exact", "pw2", "crossSummary",
         "exact+pw2"
     ]
     for r in ["Ranker", ""]
@@ -146,10 +148,10 @@ RESTRICT_PRINT_MODELS_3 = [
         # ("exact+pw2", "crossSummary"),
     ]
 ] + [
-    f"sdmix4Dpbr-{feature}.0" for feature in [
+    f"sdmix4Dpbr-{feature}.{counts}" for feature in [
         # "exact", "pw2", "crossSummary",
         "exact+pw2"
-    ]
+    ] for counts in ["prior", 0]#, 16, 64]
 ]
 
 REMAP_TASK = {
@@ -166,7 +168,7 @@ REMAP_TASK = {
 REMAP_MODEL_NAMES = {
     **{
         m: m
-        for m in set(RESTRICT_PRINT_MODELS_2 + RESTRICT_PRINT_MODELS_3)
+        for m in set(RESTRICT_PRINT_MODELS_2 + RESTRICT_PRINT_MODELS_3 + PLOT_LER_MODELS)
     }, 
     **{
         "ourChainGpProbabilityBest": "Chain GP",
@@ -203,7 +205,7 @@ def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path
         # Recompute
         featuresDf = pd.DataFrame({
             k: featuresDf[k].tolist() for k in featuresDf.keys()
-            if k not in ["Xspectrum"]  # recompute
+            if k not in ["GraphOrbitXspectrum"]  # recompute
         })
         featuresDf.codeId = [
             str(i) for i in featuresDf.codeId
@@ -339,7 +341,14 @@ def get_clashes_df_batched(allFeaturesDf: pd.DataFrame, featureNames: list[str],
                             for k in LER_keys
                         },
                         **{
-                            k:np.allclose(left[k], right[k], atol=1e-10)
+                            k:(
+                                # Special treatment for wl histograms
+                                individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
+                                if k == "wl2" else
+                                left[k] == right[k] # comparing the string hash
+                                if k == "wl1" else
+                                np.allclose(left[k], right[k], atol=1e-10)
+                            )
                             for k in featureNames
                         },
                     }
@@ -746,7 +755,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             dpbrPosteriorItModels = [
                 f"{mName}.{i}"
                 for mName in dpbrPosteriorModels
-                for i in [0, 16, 64]
+                for i in ["prior", 0, 16, 64]
             ]
             for model in [mName for mName in modelNames if not mName in dpbrPosteriorModels] + dpbrPosteriorItModels:
                 if model not in df.columns:
@@ -801,7 +810,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
     for restrictSegment in ["test_e", "test_f", "valid", "train", None]:
         fig, axss = plt.subplots(
             6 if taskNo == 2 else 4, len(predDf.splitName.unique()),
-            figsize=(15, 20 if taskNo == 2 else 10)
+            figsize=(15, (20 if taskNo == 2 else 10))
         )
 
         segments = SEGMENT_NAMES if restrictSegment is None else [restrictSegment]
@@ -835,11 +844,11 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                             for m in plotDf.index
                         ],
                     )
-                    for segment, marker in [("train", "x"), ("valid", "o"), ("test_f", "."), ("test_e", "|")]:
+                    for segment, marker in [("train", "."), ("valid", "x"), ("test_e", "|"), ("test_f", "o")]:
                         ax.scatter(
-                            x=index,
-                            y=plotDf[f"{plotKey}_{segment}"],
-                            m=marker,
+                            y=index,
+                            x=plotDf[f"{plotKey}_{segment}"],
+                            marker=marker,
                             color=[
                                 _mapCol(m)
                                 for m in plotDf.index
@@ -861,8 +870,8 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     )
                 ax.set_title(title)
                 ax.grid(True)
-                if restrictSegment is None:
-                    ax.legend(segments)
+                if restrictSegment is None and "3" in title:
+                    ax.legend()
                 return ax
 
             # Regret
@@ -881,7 +890,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                 axss[-1][axId]
             )
             ax.set_xlabel("Mean sureness")
-            ax.set_xlim(-0.1, 1)
+            ax.set_xlim(-0.01, 0.03)
 
             # Best hits bar chart
             ax = _plot_sorted_bars(
@@ -923,7 +932,8 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                 ax.set_xlabel("R2")
                 ax.set_xlim(-0.1, 1.1)
 
-        fig.suptitle(title + " " + (restrictSegment or ""))
+        if restrictSegment is not None:
+            fig.suptitle(title + " " + restrictSegment)
         export_fig(fig, addDetailToFp(filepath, f"_{restrictSegment}" if restrictSegment is not None else ""))
 
     if taskNo == 2:
@@ -977,7 +987,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     label="True LER"
                 )
                 for m,model in enumerate(dpbrPosteriorItModels + ["dpbr0"]):
-                    if model not in df:
+                    if model not in df or model not in REMAP_MODEL_NAMES:
                         continue
 
                     ax.plot(
@@ -1176,7 +1186,7 @@ def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, clash
 
 def plotting(root: Path, modelPath: Path, outDir: Path):
     # Dataset info
-    for task in ["adversarial", "sampled"]:
+    for task in ["adversarial"]:#, "sampled"]:
         print(f"\n\n-------- Task {task} --------")
         baseData = extract_code_data(root, task)
     
@@ -1192,28 +1202,28 @@ def plotting(root: Path, modelPath: Path, outDir: Path):
                 outDir / f"task1_clashes.png",
             )
 
-    # Acc
-    for task in [2, 3]:
-        model_names = {
-            2: ALL_TASK2,
-            3: ALL_TASK3,
-        }
+    # # Acc
+    # for task in [2, 3]:
+    #     model_names = {
+    #         2: ALL_TASK2,
+    #         3: ALL_TASK3,
+    #     }
 
-        predData = extract_predictions(root, modelPath, task)
-        vis_splits(
-            predData["splitDf"],
-            list(predData["predDf"].splitName.unique()),
-            task,
-            outDir / f"task{task}_splits.png"
-        )
-        summary_eval_stats(
-            predData["predDf"],
-            model_names[task],
-            f"{REMAP_TASK[task]} task combined scores",
-            taskNo=task,
-            # grouping_keys=["group"],
-            filepath=outDir / f"task{task}_scores.png",
-        )
+    #     predData = extract_predictions(root, modelPath, task)
+    #     vis_splits(
+    #         predData["splitDf"],
+    #         list(predData["predDf"].splitName.unique()),
+    #         task,
+    #         outDir / f"task{task}_splits.png"
+    #     )
+    #     summary_eval_stats(
+    #         predData["predDf"],
+    #         model_names[task],
+    #         f"{REMAP_TASK[task]} task combined scores",
+    #         taskNo=task,
+    #         # grouping_keys=["group"],
+    #         filepath=outDir / f"task{task}_scores.png",
+    #     )
 
 
 def main() -> None:

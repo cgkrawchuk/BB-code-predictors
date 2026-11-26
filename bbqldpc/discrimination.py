@@ -130,6 +130,8 @@ cachedPalettes = [
 
 def individualHistogramsMatch(leftColours: np.ndarray, rightColours: np.ndarray) -> bool:
     length = int(max(leftColours.max(), rightColours.max())) + 1
+    leftColours = leftColours.astype(int)
+    rightColours = rightColours.astype(int)
     left = np.bincount(leftColours.ravel(), minlength=length)
     right = np.bincount(rightColours.ravel(), minlength=length)
     return bool(np.array_equal(left, right))
