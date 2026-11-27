@@ -200,3 +200,22 @@ def evaluateFixedWeight(code: BuiltBbCode, weight: int, config: DecoderConfig = 
     if decoderClass is None:
         decoderClass = loadBpLsdDecoder(wheelPath=wheelPath)[0]
     return runCodeTrials(code, errorStreams, policies, config, decoderClass)
+
+
+def getPairedTrialData(
+        leftCode: BuiltBbCode, rightCode: BuiltBbCode, 
+        config: DecoderConfig = DecoderConfig(), 
+        wheelPath: Path | None = None, 
+        decoderClass: type[Any] | None = None
+) -> tuple[LerResult, LerResult]:
+    if leftCode.n != rightCode.n:
+        raise ValueError("No paired trials for inequivalent n")
+    
+    policies = buildRelabellingPolicies(leftCode.n, config.policyCount, config.seed + leftCode.n)
+    generated = [sampleDepolarisingErrors(leftCode.n, config.trialsPerPolicy, config.physicalErrorRate, config.seed + 1_000_003 + index * 10_000_019) for index in range(len(policies))]
+    errorStreams = [(errorX, errorZ) for errorX, errorZ, _ in generated]
+    if decoderClass is None:
+        decoderClass = loadBpLsdDecoder(wheelPath=wheelPath)[0]
+    leftTrials = runCodeTrials(leftCode, errorStreams, policies, config, decoderClass)
+    rightTrials = runCodeTrials(rightCode, errorStreams, policies, config, decoderClass)
+    return leftTrials, rightTrials

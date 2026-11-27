@@ -114,9 +114,9 @@ def bestSelectionMetrics(target: np.ndarray, score: np.ndarray, groups: np.ndarr
     groupValues = np.asarray(groups)
 
     # MSE and R2
-    mse = np.mean((targetValues - scoreValues) ** 2)
-    ssRes = np.sum((targetValues - scoreValues) ** 2)
-    ssTot = np.sum((targetValues - np.mean(targetValues)) ** 2)
+    mse = np.mean(np.square(targetValues - scoreValues))
+    ssRes = np.sum(np.square(targetValues - scoreValues))
+    ssTot = np.sum(np.square(targetValues - np.mean(targetValues)))
     r2 = 1 - ssRes / ssTot if ssTot > 0 else 'nan'
 
     hits = 0

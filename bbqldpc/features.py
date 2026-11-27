@@ -12,7 +12,7 @@ from bbqldpc.tanner import countShortCycles, fastTannerSpectrum
 from bbqldpc.types import BuiltBbCode, FeatureBundle
 from bbqldpc.expansion import extractExpansion18Features
 from bbqldpc.pseudoweight import extractPw2Features
-from task1_core import canonical_cross_signature, build_recipe_records, exact_graph_classes, ADVERSARIAL_SHAPES
+from task1_core import canonical_cross_signature, build_recipe_records, exact_graph_classes, ADVERSARIAL_SHAPES, ADVERSARIAL_SHAPES_BY_N
 from bbqldpc.tanner import buildTypedTannerGraph, wlHash
 from bbqldpc.discrimination import getXzWl2Histogram
 
@@ -147,11 +147,11 @@ CACHE_PATH = Path("./temp/graphOrbitCache_v2.pkl")
 cachedGraphOrbitFeatures = {}
 
 
-def _getCohortDetails(cohortKey: Hashable, supportWeight: int, order: int):
+def _getCohortDetails(cohortKey: Hashable, supportWeight: int, order: int, cache_path: Path):
     recipes = build_recipe_records(
         support_weight=supportWeight,
-        shapes=ADVERSARIAL_SHAPES,
-        cohort_prefix="",
+        shapes=ADVERSARIAL_SHAPES_BY_N[order],
+        cohort_prefix=str(order),
     )
     classes, checks = exact_graph_classes(recipes, "xSpectrumFeatureGeneration")
 
@@ -167,14 +167,14 @@ def _getCohortDetails(cohortKey: Hashable, supportWeight: int, order: int):
         graph_class.cross_signature = min(cross_values)
     
     cachedGraphOrbitFeatures[cohortKey] = (recipes, classes, checks)
-    CACHE_PATH.parent.mkdir(exist_ok=True, parents=True)
-    with open(CACHE_PATH, "wb") as f:
+    cache_path.parent.mkdir(exist_ok=True, parents=True)
+    with open(cache_path, "wb") as f:
         pickle.dump(cachedGraphOrbitFeatures, f)
 
 
-def extractCrossSpectrumFeatures(code: BuiltBbCode) -> np.ndarray:
-    if CACHE_PATH.exists() and len(cachedGraphOrbitFeatures) == 0:
-        with open(CACHE_PATH, "rb") as f:
+def extractCrossSpectrumFeatures(code: BuiltBbCode, cache_path: Path = CACHE_PATH) -> np.ndarray:
+    if cache_path.exists() and len(cachedGraphOrbitFeatures) == 0:
+        with open(cache_path, "rb") as f:
             try:
                 cachedGraphOrbitFeatures.update(pickle.load(f))
             except Exception as e:
@@ -182,7 +182,7 @@ def extractCrossSpectrumFeatures(code: BuiltBbCode) -> np.ndarray:
 
     supportWeight = len(code.spec.aSupport)
     order = code.spec.ell * code.spec.m
-    cohortKey = supportWeight
+    cohortKey = supportWeight, order
     assert supportWeight in [3, 4], "Only doing graph orbits for fixed shapes at fixed weights"
 
     if cohortKey not in cachedGraphOrbitFeatures:
@@ -191,12 +191,18 @@ def extractCrossSpectrumFeatures(code: BuiltBbCode) -> np.ndarray:
     recipes, classes, checks = cachedGraphOrbitFeatures[cohortKey]
 
     # Find the recipe index, then find which graph class that is in
-    ell, m, aSupport, bSupport = mapSupportsToSortedFactors(code.spec.ell, code.spec.m, code.canonicalPair[0], code.canonicalPair[1])
-    indices = [
-        i
-        for i, recipe in enumerate(recipes)
-        if recipe.shape[0] == ell and recipe.shape[1] == m and aSupport == recipe.a and bSupport == recipe.b
-    ]
+    # If ell == m we need to check both...
+    indices = []
+    for (ell, m, aSupport, bSupport) in list(set([
+        (code.spec.ell, code.spec.m, code.canonicalPair[0], code.canonicalPair[1]),
+        mapSupportsToSortedFactors(code.spec.ell, code.spec.m, code.canonicalPair[0], code.canonicalPair[1])
+    ])):
+        indices.extend([
+            i
+            for i, recipe in enumerate(recipes)
+            if recipe.shape[0] == ell and recipe.shape[1] == m and aSupport == recipe.a and bSupport == recipe.b
+        ])
+
     if len(indices) < 1:
         print(f"Missing recipe for {code.spec}")
         return None
@@ -207,8 +213,8 @@ def extractCrossSpectrumFeatures(code: BuiltBbCode) -> np.ndarray:
     sigs = []
     for graph_class in classes:
         if index in graph_class.members:
-            sigs.append(graph_class.power_signature)
-    
+            sigs.append(graph_class.cross_signature)
+
     return None if len(sigs) == 0 else np.array(min(sigs))
 
 

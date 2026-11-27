@@ -78,7 +78,7 @@ SEED_BASE = 20276000
 ALL_TASK2 = [
     "chainGp", "chainMLP", "ourChainGp", "ourChainGpPCA", "randGuess",
 ] + [
-    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary", "exact+pw2", "exact+18", "pca"]
+    f"{feature}Xgboost" for feature in ["exact", "pw2", "crossSummary", "exact+pw2", "exact+18", "pca", "chain"]
 ] + [
     f"{feature}Dpbr" for feature in ["exact", "pw2", "crossSummary", "exact+pw2"]
 ]
@@ -698,9 +698,16 @@ if __name__ == "__main__":
     main()
 
 """
-python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model nonBo
-python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model all
-python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model crossSummaryXgboost
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.0-shape' --model nonBo
+
+
+# 3
+python scripts/trainModel.py datasets datasets/NEW/task3 --output models/NEW/task3 --splitName 'LER@0.07-shape' --model sdmix4Dpbr-exact+pw2
+
+# 2
+python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model exact+pw2Dpbr
+
+
 
  python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.03-shape' --model pcaXgboost &&  python scripts/trainModel.py datasets datasets/NEW/task2 --output models/NEW/task2 --splitName 'LER@0.07-shape' --model pcaXgboost
 

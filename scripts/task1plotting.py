@@ -38,26 +38,36 @@ DIFF_AGG = {
 
 TASK1_XGBOOST_FEATURES = [] #"Xsummary", "exact", "pw2", "exact+expansion18", "expansion18", "crossSummary"]
 ROC_CLASH_FEATURES = [
-    "chain", "Xsummary", "GraphOrbitXspectrum", "exact", "pw2", "expansion18", "wl2", "wl1", "dbpr",
+    "chain", "Xsummary", "GraphOrbitXspectrum", "exact", "pw2", "expansion18", "wl2", "wl1", "dpbr",
     # "XsummaryXgboost", "exactXgboost", "pw2Xgboost", 
     "DirectXzWl2",
 ]
 CLASH_THRESHOLD = 1e-10
 
-def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path, codes: list[BuiltBbCode], method: str="abs", baseClashes: pd.DataFrame | None = None) -> tuple[ClashSummary, pd.DataFrame | None]:
+def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:str, path: Path, codes: list[BuiltBbCode] | None = None, method: str="abs", baseClashes: pd.DataFrame | None = None) -> tuple[ClashSummary, pd.DataFrame | None]:
     # Can load entire dataset into memory
     if path.exists():
         clashesDf = pd.read_csv(path)
         print("loaded clashes", clashesDf.keys())
-        missing = [f for f in featureNames if f not in clashesDf]
+        missing = [f for f in featureNames if f not in clashesDf and f in allFeaturesDf]
     else:
         clashesDf = None
-        missing = featureNames
+        missing = [f for f in featureNames if f in allFeaturesDf]
 
+    # Recompute
+    # missing += ["GraphOrbitXspectrum"]
     if len(missing) > 0:
         print("Computing missing clashes", missing)
 
         LER_keys = [k for k in allFeaturesDf.keys() if 'LER' in k]
+        def compare(left, right, k):
+            if k == "wl2":
+                return 1 - individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
+            if k == "wl1":
+                return 1 - (left[k] == right[k])
+
+            return DIFF_METHODS[method](np.asarray(left[k]), np.asarray(right[k]))
+
         clashes = [
             {
                 "left": left.codeId,
@@ -65,15 +75,7 @@ def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], des
                 "method": method,
                 **{ f"{k}_diff": abs(left[k] - right[k]) if k in allFeaturesDf else None  for k in LER_keys},
                 **{
-                    k: (
-                        # Special treatment for wl histograms
-                        # Remember that the target label is 1 when distinct so need to invert here
-                        1 - individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
-                        if k == "wl2" else
-                        1 - (left[k] == right[k]) # comparing the string hash
-                        if k == "wl1" else
-                        DIFF_METHODS[method](np.asarray(left[k]), np.asarray(right[k]))
-                    )
+                    k: compare(left, right, k)
                     for k in missing
                 }
             }
@@ -82,7 +84,11 @@ def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], des
         ]
         clashesDf_ = pd.DataFrame(clashes)
         if clashesDf is not None:
-            clashesDf = pd.concat([clashesDf.set_index(["left", "right"]), clashesDf_.set_index(["left", "right"]).loc[:, missing]], axis=1)
+            clashesDf = pd.concat([
+                clashesDf.set_index(["left", "right"]).loc[:, [col for col in clashesDf.keys() if col not in missing]], 
+                clashesDf_.set_index(["left", "right"]).loc[:, missing]
+            ], axis=1)
+            clashesDf = clashesDf.reset_index()
         else:
             clashesDf = clashesDf_
 
@@ -92,8 +98,12 @@ def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], des
     clashesDf["exactXsummary"] = DIFF_AGG[method]([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES + EXACT_FEATURE_NAMES], axis=0)
     clashesDf["dpbr"] = DIFF_AGG[method]([clashesDf[k] for k in DPBR_FEATURE_NAMES], axis=0)
 
-    clashesDf["combined"] = DIFF_AGG[method]([clashesDf[k] for k in featureNames], axis=0)
-    clashesDf["clash_weight"] = np.sum([clashesDf[k] for k in featureNames], axis=0)
+    print(len(clashesDf))
+
+    # clashesDf["combined"] = DIFF_AGG[method]([clashesDf[k] for k in featureNames if k in clashesDf], axis=0)
+    clashesDf["combined"] = 1
+
+    clashesDf["clash_weight"] = np.sum([clashesDf[k] for k in featureNames if k in clashesDf], axis=0)
 
     # Copy equivalences from another df if applicable
     if baseClashes and "target" in baseClashes and not "target" in clashesDf:
@@ -202,7 +212,8 @@ def task1_roc_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
         )
 
     modelThresholds = vis_roc_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
-    return modelThresholds
+
+    return modelThresholds, task1Clashes
 
 
 def eval_task1_models(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, modelPath: Path):
@@ -361,12 +372,26 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
 def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path, modelThresholds: dict[str, float]):
     # Vis thresholded clashes
     LER_keys = [k for k in clashesDf.keys() if "ler" in k.lower()]
+
     thresholdClashDf = clashesDf.loc[:, ["target", "left", "right"] + LER_keys].copy()
-    thresholdClashDf.loc[:, featureNames + ["combined"]] = clashesDf.loc[:, featureNames + ["combined"]] < np.repeat([[
-        modelThresholds[m] for m in featureNames
+    availableFeatures = [f for f in featureNames + ["combined"] if f in clashesDf and f in modelThresholds]
+    thresholdClashDf.loc[:, availableFeatures] = clashesDf.loc[:, availableFeatures] < np.repeat([[
+        modelThresholds[m] for m in availableFeatures
     ]], len(thresholdClashDf), axis=0)
 
-    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title, filepath)
+    print(thresholdClashDf)
+
+    # Doesn't matter what the score is here, we just want the column to exist
+    thresholdClashDf["combined"] = 1
+
+    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (Best model threshold)", filepath)
+
+    # Again but with fixed threshold:
+    thresholdClashDf = clashesDf.loc[:, ["target", "left", "right"] + LER_keys].copy()
+    availableFeatures = [f for f in featureNames + ["combined"] if f in clashesDf]
+    thresholdClashDf.loc[:, availableFeatures] = clashesDf.loc[:, availableFeatures] < CLASH_THRESHOLD
+
+    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (1e-10 threshold)", addDetailToFp(filepath, f"-{CLASH_THRESHOLD:.2g}"))
 
 
 
@@ -453,10 +478,11 @@ if __name__ == "__main__":
     modelThresholds = None
 
     # Dataset info
-    for method in DIFF_METHODS.keys():
+    # for method in DIFF_METHODS.keys():
+    for method in ["abs"]:
         print(method)
-        # for task in ["adversarial", "sampled"]:
-        for task in ["adversarial"]:
+        for task in ["adversarial", "sampled"]:
+            # for task in ["sampled"]:
             print(f"\n\n-------- Task {task} --------")
             baseData = extract_code_data(root, task, method=method)
         
@@ -464,7 +490,7 @@ if __name__ == "__main__":
             if task == "adversarial":
                 print(f"\n\n-------- Task 1 --------")
                 predData = extract_predictions(root, modelPath, 1)
-                modelThresholds = task1_roc_clashes(
+                modelThresholds, task1ClashesDf = task1_roc_clashes(
                     baseData["clashesDf"], baseData["featuresDf"], predData["splitDf"],
                     outDir / f"task1_clashes-{method}.png", modelPath,
                 )
@@ -472,13 +498,12 @@ if __name__ == "__main__":
                 with open(outDir / "task1_model_thresholds.json", "w") as f:
                     json.dump(modelThresholds, f)
 
-
-                # vis_threshold_clashes(
-                #     baseData["clashesSummary"], baseData["clashesDf"], baseData["featuresDf"],
-                #     PLOT_CLASH_FEATURE_NAMES, f"{REMAP_TASK[task]} dataset clashes",
-                #     outDir / f"task1_clashes-{method}_threshold.png",
-                #     modelThresholds,
-                # )
+                vis_threshold_clashes(
+                    baseData["clashesSummary"], task1ClashesDf, baseData["featuresDf"],
+                    PLOT_CLASH_FEATURE_NAMES, f"{REMAP_TASK[1]} dataset clashes",
+                    outDir / f"task1_clashes-{method}_threshold.png",
+                    modelThresholds,
+                )
 
             clashesDf = eval_task1_models(baseData["clashesDf"], baseData["featuresDf"], modelPath)
 
@@ -488,6 +513,8 @@ if __name__ == "__main__":
                 outDir / f"task{task}_clashes-{method}_threshold.png",
                 modelThresholds,
             )
+
+
             # vis_roc_clashes_equiv(
             #     clashesDf, baseData["featuresDf"],
             #     filepath=outDir / f"task-{task}_clashes.png",

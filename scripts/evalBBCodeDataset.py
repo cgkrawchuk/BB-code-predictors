@@ -129,14 +129,14 @@ def main():
     print("reduced to unique codes", len(featuresDf))
     print("features", featuresDf.keys(), featuresDf.iloc[0])
 
-    clashesSummary, clashesDf = get_clashes_df(
-        featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
-        path=OUTPATH / f"task{task}_clashes.csv"
-    )
-
     rocClashesSummary, rocClashesDf = get_roc_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
         path=OUTPATH / f"task{task}_clashes_roc.csv"
+    )
+
+    clashesSummary, clashesDf = get_clashes_df(
+        featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
+        path=OUTPATH / f"task{task}_clashes.csv"
     )
 
     if clashesDf is not None:
@@ -148,9 +148,9 @@ def main():
         clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
         print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
 
-
-        modelThresholds = pd.read_csv(OUTPATH / "../task1/task1_model_thresholds.csv")
-        print("Loaded model thresholds", modelThresholds)
+        with open(OUTPATH / "../task1/task1_model_thresholds.json", "r") as f:
+            modelThresholds = json.load(f)
+            print("Loaded model thresholds", modelThresholds)
 
         if rocClashesDf is not None:
             vis_threshold_clashes(

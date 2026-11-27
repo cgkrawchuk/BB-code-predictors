@@ -18,7 +18,6 @@ from scipy.sparse import coo_matrix
 from sklearn.metrics import roc_auc_score
 
 from bbqldpc.bicycle import buildBbMatrices
-from bbqldpc.features import extractExactFeatures
 from bbqldpc.fourier import mixedDifferenceCounts, supportFourierTransform
 from bbqldpc.groups import (
     applyHomomorphism,
@@ -41,6 +40,43 @@ WEIGHT3_SHAPES: dict[int, list[tuple[int, int]]] = {
     16: [(16, 1), (4, 4), (2, 8)],
     18: [(18, 1), (3, 6)],
     20: [(20, 1), (4, 5)],
+    36: [(6, 6), (2, 18), (3, 12), (36, 1)],
+    42: [(7, 6), (14, 3), (21, 2), (42, 1)], 
+}
+ADVERSARIAL_SHAPES: list[tuple[int, int]] = [
+    (1, 8),
+    (1, 9),
+    (1, 10),
+    (1, 11),
+    (1, 12),
+    (1, 18),
+    (1, 20),
+    (2, 4),
+    (2, 5),
+    (2, 18),
+    (2, 21),
+    (3, 3),
+    (3, 4),
+    (3, 6),
+    (3, 12),
+    (3, 15),
+    (3, 18),
+    (4, 5),
+    (4, 9)
+]
+
+ADVERSARIAL_SHAPES_BY_N = {
+    8: [(1, 8), (2, 4)],
+    9: [(1, 9), (3, 3)],
+    10: [(1, 10), (2, 5)],
+    11: [(1, 11)],
+    12: [(1, 12), (3, 4)],
+    18: [(1, 18), (3, 6)],
+    20: [(1, 20), (4, 5)],
+    36: [(2, 18), (3, 12), (4, 9)],
+    42: [(2, 21)],
+    45: [(3, 15)],
+    54: [(3, 18)]
 }
 
 WEIGHT4_SHAPES: list[tuple[int, int]] = [
@@ -462,6 +498,7 @@ def built_code_from_recipe(recipe: RecipeRecord) -> BuiltBbCode:
 
 def exact_feature_vector(recipe: RecipeRecord) -> np.ndarray:
     if "exact" not in recipe.features:
+        from bbqldpc.features import extractExactFeatures
         recipe.features["exact"] = extractExactFeatures(built_code_from_recipe(recipe)).astype(np.float32)
     return recipe.features["exact"]
 
@@ -882,10 +919,10 @@ def disjoint_effect_posterior_evaluation(
     p_cutoff = float(strict_manifest["resolution"]["pairedP"])
     rows: list[dict[str, Any]] = []
     for index, pair in enumerate(strict_manifest["pairs"]):
-        start, end = offsets[index:index + 2]
+        start, end = offsets[index], offsets[index + 2]
         left = np.asarray(outcomes["leftFailure"][start:end], dtype=np.uint8)
         right = np.asarray(outcomes["rightFailure"][start:end], dtype=np.uint8)
-        row: dict[str, Any] = {"pair_id": pair["pairId"], "trials": int(end - start), "budgets": {}}
+        row: dict[str, Any] = {"pair_id": pair["id"], "trials": int(end - start), "budgets": {}}
         for budget in budgets:
             target_left = left[budget:]
             target_right = right[budget:]

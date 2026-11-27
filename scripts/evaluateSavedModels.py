@@ -101,8 +101,9 @@ def predictTask2(datasetDirectory: Path, taskDirectory: Path,  modelDirectory: P
 
                 if "dpbr" in mName.lower():
                     feature_key = mName.split("Dpbr")[0]
-                    dpbr, dpbrCard = DpbrPredictor.loadWithCard(foldDirectory / mName, concentration=64.0)
-                    dpbrData = np.load(datasetDirectory / dpbrCard["dpbrFeatures"])
+                    dpbr = DpbrPredictor.load(foldDirectory / mName, concentration=64.0)
+                    split_name = foldDirectory.name.removeprefix("split")
+                    dpbrData = np.load(datasetDirectory / manifest["dpbrProbeFeatures"][split_name])
                     priors = dpbr.predictPriors(data[feature_key])
                     predictions[f"{mName}.prior"] = np.array([p.ler for p in priors])
                     predictions[f"{mName}.0"] = dpbr.predictLerFromPathways(priors)
