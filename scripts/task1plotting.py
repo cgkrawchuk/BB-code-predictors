@@ -369,7 +369,7 @@ def vis_roc_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, fil
     return modelThresholds
 
 
-def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path, modelThresholds: dict[str, float]):
+def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path, modelThresholds: dict[str, float], restrict: bool=False):
     # Vis thresholded clashes
     LER_keys = [k for k in clashesDf.keys() if "ler" in k.lower()]
 
@@ -384,15 +384,17 @@ def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame 
     # Doesn't matter what the score is here, we just want the column to exist
     thresholdClashDf["combined"] = 1
 
-    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (Best model threshold)", filepath)
+    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (Best model threshold)", filepath, restrict=restrict)
 
     # Again but with fixed threshold:
     thresholdClashDf = clashesDf.loc[:, ["target", "left", "right"] + LER_keys].copy()
     availableFeatures = [f for f in featureNames + ["combined"] if f in clashesDf]
     thresholdClashDf.loc[:, availableFeatures] = clashesDf.loc[:, availableFeatures] < CLASH_THRESHOLD
 
-    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (1e-10 threshold)", addDetailToFp(filepath, f"-{CLASH_THRESHOLD:.2g}"))
+    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (1e-10 threshold)", addDetailToFp(filepath, f"-{CLASH_THRESHOLD:.2g}"), restrict=restrict)
 
+    # Just the sorted LER clashes with gradient
+    plotSortedLerDiff(addDetailToFp(filepath, f"-raw"), clashesDf, restrict=restrict)
 
 
 def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, pd.DataFrame | list[dict] | ClashSummary]:
@@ -432,8 +434,8 @@ def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, p
 
     featuresDf["n"] = [((code["shape"][0] * code["shape"][1]) if "shape" in code else None) for code in codes]
     featuresDf["k"] = [(code["k"] if "k" in code else None) for code in codes]
-    featuresDf["d"] = [(code["distance"] if "distance" in code else None) for code in codes]
-    featuresDf["kd2/n"] = featuresDf["k"] * np.square(featuresDf["d"]) / featuresDf["n"]
+    featuresDf["d"] = [(code["distance"] if "distance" in code else np.nan) for code in codes]
+    featuresDf["kd2/n"] = np.where(~np.isnan(featuresDf["d"]), featuresDf["k"] * np.square(featuresDf["d"]) / featuresDf["n"], np.nan)
 
     clashesSummary, clashesDf = get_roc_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES,
@@ -481,8 +483,8 @@ if __name__ == "__main__":
     # for method in DIFF_METHODS.keys():
     for method in ["abs"]:
         print(method)
-        for task in ["adversarial", "sampled"]:
-            # for task in ["sampled"]:
+        # for task in ["adversarial", "sampled"]:
+        for task in ["adversarial"]:
             print(f"\n\n-------- Task {task} --------")
             baseData = extract_code_data(root, task, method=method)
         
@@ -502,7 +504,7 @@ if __name__ == "__main__":
                     baseData["clashesSummary"], task1ClashesDf, baseData["featuresDf"],
                     PLOT_CLASH_FEATURE_NAMES, f"{REMAP_TASK[1]} dataset clashes",
                     outDir / f"task1_clashes-{method}_threshold.png",
-                    modelThresholds,
+                    modelThresholds, restrict=True,
                 )
 
             clashesDf = eval_task1_models(baseData["clashesDf"], baseData["featuresDf"], modelPath)

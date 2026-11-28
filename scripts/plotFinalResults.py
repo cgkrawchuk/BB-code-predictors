@@ -90,7 +90,7 @@ CLASH_FEATURE_NAMES = [
     "wl2", "wl1",
 ]
 PLOT_CLASH_FEATURE_NAMES = [
-    "exact", "pw2", "Xsummary", "chain", "expansion18", "dbpr",
+    "exact", "pw2", "Xsummary", "chain", "expansion18", "dpbr", "kd2/n", "wl2"
 ]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact
@@ -182,7 +182,11 @@ REMAP_MODEL_NAMES = {
         "exact+pw2XgboostRanker": "ExactPW2 XGBoostRanker",
 
         "sdmix4-exact-exact+18": "Exact, Exact18 SDMix4",
+        "sdmix4-exact-exact+pw2": "Exact, ExactPW2 SDMix4",
+        "sdmix4-exact-pw2": "Exact, PW2 SDMix4",
         "sdmix4Dpbr-exact.0": "ExactPW2 SDMix4 DPBR-0",
+        "sdmix4Dpbr-exact.16": "ExactPW2 SDMix4 DPBR-16",
+        "sdmix4Dpbr-exact.64": "ExactPW2 SDMix4 DPBR-64",
         "sdmix4Dpbr-exact.prior": "ExactPW2 SDMix4 DPBR-prior",
 
         "exact+pw2Dpbr.0": "ExactPW2 DPBR-0",
@@ -205,29 +209,35 @@ def export_fig(fig, filepath):
     print("saved", filepath)
 
 
+FEATURE_PAD_VALUE = 999
+
 def paddedStack(arrays: Iterable[ArrayLike]) -> np.ndarray:
     if len(arrays) == 0:
         return np.array([])
 
-    maxLen = max(len(a) for a in arrays)
+    maxLen = max(len(a) if a is not None else 0 for a in arrays)
     return np.stack([
-        np.concatenate([a, np.zeros(maxLen - len(a))]) if maxLen - len(a) > 0 else a
+        np.concatenate([a, np.full(maxLen - len(a), FEATURE_PAD_VALUE)]) if maxLen - len(a) > 0 else a
         for a in arrays
     ])
 
 
 def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path, ignore_goxs: bool=True) -> pd.DataFrame:
-    if loadpath.exists():
-        featuresDf = np.load(loadpath, allow_pickle=True)
-
+    def _load_features_df():
+        fDf = np.load(loadpath, allow_pickle=True)
+    
         # Recompute
-        featuresDf = pd.DataFrame({
-            k: featuresDf[k].tolist() for k in featuresDf.keys()
+        fDf = pd.DataFrame({
+            k: fDf[k].tolist() for k in fDf.keys()
             # if k not in ["GraphOrbitXspectrum"]  # recompute
         })
-        featuresDf.codeId = [
-            str(i) for i in featuresDf.codeId
+        fDf.codeId = [
+            str(i) for i in fDf.codeId
         ]
+        return fDf
+
+    if loadpath.exists():
+        featuresDf = _load_features_df()
         missing = [
             f for f in CACLUCALTE_FEATURES 
             if f not in featuresDf and 
@@ -279,7 +289,9 @@ def compute_split_features(codes: list[dict] | list[BuiltBbCode], loadpath: Path
         allow_pickle=True,
     )
     print("saved features", loadpath)
-    return split_features_df
+
+    # Reload for sanity
+    return _load_features_df()
 
 
 def vis_codes(codes: list[dict], title, savepath: Path) -> None:
@@ -444,12 +456,16 @@ def get_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], desc:st
                     if k in allFeaturesDf
                 }
             }
-            for i, left in allFeaturesDf.iterrows()
+            for i, left in tqdm(allFeaturesDf.iterrows(), desc="Clashes", total=len(allFeaturesDf))
             for j, right in allFeaturesDf.iloc[i + 1:].iterrows()
         ]
         clashesDf = pd.DataFrame(clashes)
+        path.parent.mkdir(exist_ok=True)
+        clashesDf.to_csv(path, index=False)
+        print("saved clashes", path)
 
-        clashesDf["combined"] = np.all([clashesDf[k] for k in featureNames], axis=0)
+    if "combined" not in clashesDf:
+        clashesDf["combined"] = np.all([clashesDf[k] for k in featureNames if k in clashesDf], axis=0)
         # Aggregate metrics
         clashesDf["exact"] = np.all([clashesDf[k] for k in EXACT_FEATURE_NAMES], axis=0)
         clashesDf["Xsummary"] = np.all([clashesDf[k] for k in XSUMMARY_FEATURE_NAMES], axis=0)
@@ -567,9 +583,12 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
         print("total counts", totals, totals[1])
         print("Mean LER Diff for clashing codes")
         LERKeys = [k for k in restrictedDf.keys() if 'LER' in k]
+        print("LER KEYS", LERKeys)
+        print()
         meanDiffs = {
-            feature: [np.mean(restrictedDf[restrictedDf[feature]][k]) for k in LERKeys]
+            feature: [np.mean(restrictedDf[restrictedDf[feature].astype(bool)][k]) for k in LERKeys]
             for feature in ["pw2", "chain", "exact", "Xsummary", "dpbr", "kd2/n", "combined"]
+            if feature in restrictedDf
         }
         meanDiffs["total"] = [np.mean(restrictedDf[k]) for k in LERKeys]
         print(pd.DataFrame(meanDiffs, index=LERKeys))
@@ -599,6 +618,8 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
         if not restrict:
             ax.set_xlim(0.9, totals[0])
             ax1.set_xlim(0.9, totals[1])
+            ax.set_xscale("log", nonpositive="clip")
+            ax1.set_xscale("log", nonpositive="clip")
         else:
             ax.axvline(x=totals[0], color=COLORS[2+ int(restrict)], label="Total equivalent pairs, k > 0")
             ax1.axvline(x=totals[1], color=COLORS[0+ int(restrict)], label="Total distinct pairs, k > 0")
@@ -613,7 +634,7 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
     export_fig(ax.get_figure(root=True), addDetailToFp(filepath, '_counts'))
 
 
-def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path) -> None:
+def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, featuresDf: pd.DataFrame, featureNames: list[str], title: str, filepath: Path, restrict: bool=False) -> None:
     LER_keys = [k.strip('_diff') for k in clashesSummary.perCodeDf.keys() if ('LER' in k)]
     perCodeDf = clashesSummary.perCodeDf
     featuresDf = featuresDf.set_index("codeId")
@@ -626,32 +647,20 @@ def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, fe
         featuresDf[f"mean {k} diff"] = perCodeDf[f"{k}_diff"]
         print(featuresDf.loc[:, [f"mean {k} diff", k, "number of other clashing codes", "mean weight of clash"]])
 
-        # LER vs number of clashes
-        ax = featuresDf.plot.scatter(x=k, y="number of other clashing codes", c="mean weight of clash", marker=".", cmap=redCmap, logx=True, title=title)
-        ax.set_ylabel("Number of other clashing codes")
-        ax.grid(True)
-        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-counts_{k}'))
+        # # LER vs number of clashes
+        # ax = featuresDf.plot.scatter(x=k, y="number of other clashing codes", c="mean weight of clash", marker=".", cmap=redCmap, logx=True, title=title)
+        # ax.set_ylabel("Number of other clashing codes")
+        # ax.grid(True)
+        # export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-counts_{k}'))
 
-        # LER vs LER diff for clashing points
-        ax = featuresDf.plot.scatter(x=k, y=f"mean {k} diff", c="number of other clashing codes", marker=".", cmap=redCmap, logx=True, logy=True, title=title)
-        ax.set_ylabel("Mean LER diff of clashing codes")
-        ax.grid(True)
-        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-diff_{k}'))
+        # # LER vs LER diff for clashing points
+        # ax = featuresDf.plot.scatter(x=k, y=f"mean {k} diff", c="number of other clashing codes", marker=".", cmap=redCmap, logx=True, logy=True, title=title)
+        # ax.set_ylabel("Mean LER diff of clashing codes")
+        # ax.grid(True)
+        # export_fig(ax.get_figure(), addDetailToFp(filepath, f'_ler-diff_{k}'))
 
         # LER diff for clashing points per clash feature
-        sortedClashes = clashesDf.sort_values(by=f"{k}_diff").copy()
-        sortedClashes["pairIndex"] = np.arange(len(sortedClashes))
-        ax = sortedClashes.plot.line(x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, title="LER diff distribution on paired codes", label="LER diff", figsize=(12, 4))
-        for i, feature in enumerate(["pw2", "Xsummary", "chain", "exact", "kd2/n"]):
-            if feature not in sortedClashes:
-                continue
-            ax.scatter(x=sortedClashes[sortedClashes[feature]].pairIndex, y=np.full(int(sum(sortedClashes[feature])), 1 / (10 **i)), marker=".", c=COLORS[i], label=f"{feature} clash")
-        ax.set_xlabel("Pair index")
-        ax.set_ylabel("LER diff of pair")
-        ax.grid(True)
-        ax.legend()
-        export_fig(ax.get_figure(), addDetailToFp(filepath, f'_sorted-ler-diff_{k}'))
-
+        plotSortedLerDiff(filepath, clashesDf, restrict=restrict)
 
     print(clashesSummary.proportions)
     clash_feature_keys = [
@@ -690,20 +699,52 @@ def vis_task1_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
 
     vis_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
 
+    plotSortedLerDiff(filepath, task1Clashes, restrict=True)
 
-    LER_keys = [k.strip('_diff') for k in task1Clashes.keys() if ('LER' in k)]
-    for k in LER_keys:
-        # LER diff for equivalent pairs
-        sorted1Clashes = task1Clashes.sort_values(by=f"{k}_diff")[task1Clashes.target == 1]
-        sorted1Clashes["pairIndex"] = np.arange(len(sorted1Clashes))
-        ax = sorted1Clashes.plot.line(x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, title="LER diff distribution on paired codes", label="Distinct pairs", figsize=(12, 4))
+
+def plotSortedLerDiff(filepath: Path, clashDf: pd.DataFrame, restrict: bool=False):
+    LER_keys = [k.strip('_diff') for k in clashDf.keys() if ('LER' in k)]
+    # LER diff for equivalent pairs
+    for k, s in zip(LER_keys, ["-", "--", ":"]):
+        if restrict:
+            sortedClashes = clashDf.sort_values(by=f"{k}_diff")[clashDf.target == 1]
+        else:
+            sortedClashes = clashDf.sort_values(by=f"{k}_diff")
+        sortedClashes["pairIndex"] = np.arange(len(sortedClashes))
+
+        ax = sortedClashes.plot.line(
+            x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, linestyle=s,
+            title="LER diff distribution on paired codes", label=f"{'Distinct' if restrict else 'Code'} pairs ({k})", figsize=(12, 4),
+        )
         for i, feature in enumerate(PLOT_CLASH_FEATURE_NAMES):
-            ax.scatter(x=sorted1Clashes[sorted1Clashes[feature]]["pairIndex"], y=np.full(int(sum(sorted1Clashes[feature])), 1 / (10 **i)), marker=".", c=COLORS[i], label=f"{feature} clash")
+            if feature not in sortedClashes:
+                continue
+            scores = pd.to_numeric(sortedClashes[feature], errors="coerce").to_numpy(
+                dtype=float, na_value=np.nan
+            )
+            mask = np.isfinite(scores) & (scores > 0)
+            if not mask.any():
+                continue
+
+            visible = scores[mask]
+            if np.any(mask):
+                if np.max(sortedClashes[feature].astype(float)) > 0:
+                    alpha = sortedClashes[feature] * (1 / np.max(sortedClashes[feature][mask]))
+                    print(sortedClashes[feature], alpha, np.max(sortedClashes[feature]))
+                else:
+                    alpha = np.ones(len(sortedClashes))
+                ax.scatter(
+                    x=sortedClashes[mask]["pairIndex"], 
+                    y=np.full(int(sum(mask)), 1 / (4 **i)),
+                    alpha=(1 - visible / visible.max()),
+                    marker=".", c=COLORS[i], label=f"{feature} clash"
+                )
         ax.set_xlabel("Pair index")
-        ax.set_ylabel("LER diff of distinct pairs")
+        ax.set_ylabel(f"LER diff of {'distinct ' if restrict else ' code'}pairs")
         ax.legend()
         ax.grid(True)
         export_fig(ax.get_figure(), addDetailToFp(filepath, f'_sorted-ler-diff_{k}'))
+
 
 
 def plot_split(df: pd.DataFrame, split_key: str, strata_key: str, group_key: str, ax):
@@ -881,6 +922,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                 return BLACK
 
         for axId, split in enumerate(predDf.splitName.unique()):
+            splitDisplay = split.split("-")[0]
             def _plot_sorted_bars(plotKey, sortKey, title, ax):
                 plotDf = resultsDf.sort_values(by=[sortKey]).loc[
                     (restrictFold, split), [
@@ -935,7 +977,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             # Regret
             ax = _plot_sorted_bars(
                 "meanRegret", "meanRegret_test_e",
-                f"Mean regret (fold {restrictFold}, split {split})",
+                f"Mean regret ({splitDisplay})",
                 axss[0][axId]
             )
             ax.set_xlabel("Mean regret")
@@ -944,7 +986,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             # Sureness
             ax = _plot_sorted_bars(
                 "meanSureness", "meanSureness_test_e",
-                f"Mean sureness (fold {restrictFold}, split {split})",
+                f"Mean sureness ({splitDisplay})",
                 axss[-1][axId]
             )
             ax.set_xlabel("Mean sureness")
@@ -953,7 +995,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             # Best hits bar chart
             ax = _plot_sorted_bars(
                 "bestHitsPercent", "bestHitsPercent_test_e",
-                f"Best hits (fold {restrictFold}, split {split})",
+                f"Best hits ({splitDisplay})",
                 axss[1][axId]
             )
             ax.set_xlabel("Best hits")
@@ -962,7 +1004,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
             # Spearman bar chart
             ax = _plot_sorted_bars(
                 "meanWithinGroupSpearman", "meanWithinGroupSpearman_test_e",
-                f"Mean within group spearman correlation (fold {restrictFold}, split {split})",
+                f"Mean within group spearman correlation ({splitDisplay})",
                 axss[2][axId]
             )
             ax.set_xlabel("Mean Spearman")
@@ -973,7 +1015,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                 ax = _plot_sorted_bars(
                     "MSE",
                     "MSE_test_e",
-                    f"MSE (fold {restrictFold}, split {split})",
+                    f"MSE ({splitDisplay})",
                     axss[3][axId]
                 )
                 ax.set_xlabel("MSE")
@@ -984,7 +1026,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                 ax = _plot_sorted_bars(
                     "R2",
                     "R2_test_e",
-                    f"R2 (fold {restrictFold}, split {split})",
+                    f"R2 ({splitDisplay})",
                     axss[4][axId]
                 )
                 ax.set_xlabel("R2")
@@ -1037,14 +1079,14 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
 
             for axs, segment in zip(axss, SEGMENT_NAMES):
                 ax = axs[i]
-                ax.set_title(f"{splitName} {segment}")
+                ax.set_title(f"{splitName.split('-')[0]} {segment}")
                 restrictedDf = plotDf[plotDf[f"{restrictFold}_{splitName}_segment"] == segment].copy().reset_index()
                 ax.plot(
                     restrictedDf.index, restrictedDf["target"],
                     linestyle="--", color=BLACK,
                     label="True LER"
                 )
-                for m,model in enumerate(dpbrPosteriorItModels + ["dpbr0"]):
+                for m, model in enumerate(dpbrPosteriorItModels):
                     if model not in restrictedDf or model not in REMAP_MODEL_NAMES:
                         continue
 
