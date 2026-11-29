@@ -20,7 +20,6 @@ from bbqldpc import BbCodeSpec, buildBbCode, BuiltBbCode
 from bbqldpc.discrimination import individualHistogramsMatch
 from matplotlib.colors import LinearSegmentedColormap
 
-from trainModel import ALL_TASK2, ALL_TASK3
 from task1_core import rooted_isomorphic, rooted_tanner_graph
 
 pd.set_option('display.max_rows', 50)
@@ -64,8 +63,6 @@ MODEL_COLGROUPS = {
     "randGuess": BLACK,
 }
 
-MODELS = list(sorted(set(ALL_TASK2 + ALL_TASK3)))
-
 redCmap = LinearSegmentedColormap.from_list("redCmap", ["#F97E7E","#cd2449","#770026","#171616"])
 catCmap = LinearSegmentedColormap.from_list("catCmap", ["#770026","#F97E7E","#a0c88a","#4e724c","#888ed1","#433D75","#cd2449"])
 
@@ -90,7 +87,12 @@ CLASH_FEATURE_NAMES = [
     "wl2", "wl1",
 ]
 PLOT_CLASH_FEATURE_NAMES = [
-    "exact", "pw2", "Xsummary", "chain", "expansion18", "dpbr", "kd2/n", "wl2"
+    "wl1", "wl2",
+    "exact", "pw2", "Xsummary", 
+    "chain", 
+    "expansion18", 
+    "dpbr", 
+    "kd2/n",
 ]
 CACLUCALTE_FEATURES = [
     "scalar", "tanner", "power", "exact", # Exact
@@ -555,7 +557,7 @@ def plot_group_hist(df:pd.DataFrame, title: str, filepath: Path, grouped_by: lis
 
 
 def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepath: Path, include_restricted: bool = False, targetKey: str = "target") -> None:
-    fig, ax = plt.subplots(1,1, figsize=(10, 5))
+    fig, ax = plt.subplots(1,1, figsize=(10, 4))
     ax1 = ax.twiny()
 
     featuresDf = featuresDf.reset_index()
@@ -606,30 +608,31 @@ def vis_clashes_equiv(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, filepat
         if 0 in groupedDf.index:
             ax = groupedDf.loc[0, clash_feature_keys].plot.barh(
                 color=COLORS[2 + int(restrict)], title="Number of clashing codes", label="Equivalent" + (" (k > 0)" if restrict else ""),
-                align="edge", width=-0.4, ax=ax, log=True,
+                align="edge", width=-0.4, ax=ax,
             )
 
         if 1 in groupedDf.index:
             groupedDf.loc[1, clash_feature_keys].plot.barh(
                 color=COLORS[0 + int(restrict)], title="Number of clashing codes", label="Distinct" + (" (k > 0)" if restrict else ""),
-                align="edge", width=0.4,log=True, ax=ax1,
+                align="edge", width=0.4, ax=ax1,
             )
 
         if not restrict:
-            ax.set_xlim(0.9, totals[0])
-            ax1.set_xlim(0.9, totals[1])
-            ax.set_xscale("log", nonpositive="clip")
-            ax1.set_xscale("log", nonpositive="clip")
+            ax.set_xlim(-0.1, totals[0])
+            ax1.set_xlim(-0.1, totals[1])
         else:
             ax.axvline(x=totals[0], color=COLORS[2+ int(restrict)], label="Total equivalent pairs, k > 0")
             ax1.axvline(x=totals[1], color=COLORS[0+ int(restrict)], label="Total distinct pairs, k > 0")
+
+    ax.set_xscale("symlog")
+    ax1.set_xscale("symlog")
 
     ax.set_xlabel("Equivalent")
     ax1.set_xlabel("Distinct")
     ax1.grid(True)
     ax.set_ylabel("Input features")
-    ax.legend(bbox_to_anchor=(1.2, 1), loc="upper left")
-    ax1.legend(bbox_to_anchor=(1.2, 0.75), loc="upper left")
+    ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left")
+    ax1.legend(bbox_to_anchor=(1.05, 0.7), loc="upper left")
     ax.set_ylim(-0.5, len(clash_feature_keys) - 0.5)
     export_fig(ax.get_figure(root=True), addDetailToFp(filepath, '_counts'))
 
@@ -665,12 +668,12 @@ def vis_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame | None, fe
     print(clashesSummary.proportions)
     clash_feature_keys = [
         k for k in PLOT_CLASH_FEATURE_NAMES
-        if k in clashesSummary.proportions
+        if k in clashesSummary.counts
     ]
-    ax1 = clashesSummary.proportions.loc[clash_feature_keys].plot.barh(logx=True, color=COLORS[0], title=title)
+    ax1 = clashesSummary.counts.loc[clash_feature_keys].plot.barh(logx=True, color=COLORS[0], title=title, figsize=(6, 4))
     ax1.grid(True)
-    ax1.set_xlim(1e-6, 1)
-    ax1.set_xlabel("Proportion of clashing codes")
+    # ax1.set_xlim(1e-6, 1)
+    ax1.set_xlabel("Clashing codes count")
     export_fig(ax1.get_figure(root=True), addDetailToFp(filepath, '_counts-all'))
 
     vis_clashes_equiv(clashesDf, featuresDf, filepath, include_restricted="k" in featuresDf and 0 in featuresDf.k.unique(), targetKey="target")
@@ -712,10 +715,15 @@ def plotSortedLerDiff(filepath: Path, clashDf: pd.DataFrame, restrict: bool=Fals
             sortedClashes = clashDf.sort_values(by=f"{k}_diff")
         sortedClashes["pairIndex"] = np.arange(len(sortedClashes))
 
+        lerKey = f"{k}_diff"
         ax = sortedClashes.plot.line(
-            x="pairIndex", y=f"{k}_diff", c=BLACK, logy=True, linestyle=s,
-            title="LER diff distribution on paired codes", label=f"{'Distinct' if restrict else 'Code'} pairs ({k})", figsize=(12, 4),
+            x="pairIndex", y=lerKey, c=BLACK, logy=True, linestyle=s,
+            title="LER diff distribution on paired codes", 
+            label=f"{'Distinct' if restrict else 'Code'} pairs ({k})", figsize=(12, 4),
         )
+        meanDiff = float(np.mean(sortedClashes[lerKey]))
+        meanDiffIdx = np.argmax(sortedClashes[lerKey] > meanDiff)
+        ax.scatter(x=meanDiffIdx, y=meanDiff, label=f"({meanDiff:.2g}) Mean LER diff", marker="*", c=BLACK)
         for i, feature in enumerate(PLOT_CLASH_FEATURE_NAMES):
             if feature not in sortedClashes:
                 continue
@@ -726,18 +734,19 @@ def plotSortedLerDiff(filepath: Path, clashDf: pd.DataFrame, restrict: bool=Fals
             if not mask.any():
                 continue
 
-            visible = scores[mask]
+            # visible = scores[mask]
             if np.any(mask):
-                if np.max(sortedClashes[feature].astype(float)) > 0:
-                    alpha = sortedClashes[feature] * (1 / np.max(sortedClashes[feature][mask]))
-                    print(sortedClashes[feature], alpha, np.max(sortedClashes[feature]))
-                else:
-                    alpha = np.ones(len(sortedClashes))
+                # if np.max(sortedClashes[feature].astype(float)) > 0:
+                #     alpha = sortedClashes[feature] * (1 / np.max(sortedClashes[feature][mask]))
+                #     print(sortedClashes[feature], alpha, np.max(sortedClashes[feature]))
+                # else:
+                #     alpha = np.ones(len(sortedClashes))
+                meanDiff = float(np.mean(sortedClashes[f'{k}_diff'][mask]))
                 ax.scatter(
                     x=sortedClashes[mask]["pairIndex"], 
-                    y=np.full(int(sum(mask)), 1 / (4 **i)),
-                    alpha=(1 - visible / visible.max()),
-                    marker=".", c=COLORS[i], label=f"{feature} clash"
+                    y=np.full(int(sum(mask)), 1 / (10 **i)),
+                    alpha=1,
+                    marker=".", c=COLORS[i], label=f"({meanDiff:.2g}) {feature} clash"
                 )
         ax.set_xlabel("Pair index")
         ax.set_ylabel(f"LER diff of {'distinct ' if restrict else ' code'}pairs")
@@ -1059,7 +1068,7 @@ def summary_eval_stats(predDf: pd.DataFrame, modelNames: list[str], title: str, 
                     ax.plot(
                         restrictedDf.index, restrictedDf[model],
                         label=REMAP_MODEL_NAMES[model] + f" ({REMAP_TASK[taskNo]})",
-                        color=_mapCol(model), #COLORSM[MODELS.index(model) % len(COLORSM)]
+                        color=_mapCol(model),
                     )
                 ax.grid(True)
                 ax.set_ylim(1e-6 if "0.03" in splitName else 1e-3, 1)
@@ -1286,6 +1295,8 @@ def plot_basic_info(outDir: Path, task: int, clashesSummary: ClashSummary, clash
 
 
 def plotting(root: Path, modelPath: Path, outDir: Path):
+    from trainModel import ALL_TASK2, ALL_TASK3
+
     # Dataset info
     # for task in ["adversarial"]:#, "sampled"]:
     #     print(f"\n\n-------- Task {task} --------")
@@ -1348,13 +1359,35 @@ Task1 pairs
 LER@0.03_diff  0.000486  0.000028  0.018105  0.000852       NaN  0.017920
 LER@0.07_diff  0.001266  0.000024  0.028406  0.002788       NaN  0.028088
 
+                    pw2         chain     exact  Xsummary      dpbr     kd2/n  \
+LER@0.07_diff  0.112070  1.295264e-08  0.029135  0.006457  0.038543  0.020583   
+LER@0.03_diff  0.048319  1.480302e-08  0.017547  0.002219  0.024518  0.002935   
+
+               combined     total  
+LER@0.07_diff       NaN  0.128614  
+LER@0.03_diff       NaN  0.047587 
+
+
 Adversarial
                     pw2     chain     exact  Xsummary  combined     total
 LER@0.03_diff  0.033825  0.002414  0.034739  0.003591       NaN  0.083399
 LER@0.07_diff  0.064585  0.002595  0.057681  0.010449       NaN  0.138026
 
+                    pw2     chain     exact  Xsummary      dpbr     kd2/n  \
+LER@0.07_diff  0.064806  0.001709  0.057681  0.010449  0.074839  0.020583   
+LER@0.03_diff  0.033944  0.001953  0.034739  0.003591  0.047605  0.002935   
+
+               combined     total  
+LER@0.07_diff       NaN  0.138026 
+LER@0.03_diff       NaN  0.083399  
+
+
+
 Sampled
                     pw2  chain        exact  Xsummary  combined     total
 LER@0.03_diff  0.000812    NaN     0.012589  0.000814       NaN  0.009228
 LER@0.07_diff  0.009770    NaN     0.046982  0.002889       NaN  0.049123
+                    pw2  chain        exact  Xsummary      dpbr  kd2/n   total
+LER@0.07_diff  0.009672    NaN     0.046982  0.002889  0.090714    NaN   0.049123
+LER@0.03_diff  0.000794    NaN     0.012589  0.000814  0.024918    NaN   0.009228
 """

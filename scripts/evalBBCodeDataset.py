@@ -129,49 +129,50 @@ def main():
     print("reduced to unique codes", len(featuresDf))
     print("features", featuresDf.keys(), featuresDf.iloc[0])
 
-    rocClashesSummary, rocClashesDf = get_roc_clashes_df(
+    rocClashesSummary, clashesDf = get_roc_clashes_df(
         featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
         path=OUTPATH / f"task{task}_clashes_roc.csv"
     )
 
-    clashesSummary, clashesDf = get_clashes_df(
-        featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
-        path=OUTPATH / f"task{task}_clashes.csv"
-    )
+    # clashesSummary, clashesDf = get_clashes_df(
+    #     featuresDf, CLASH_FEATURE_NAMES, f"External dataset",
+    #     path=OUTPATH / f"task{task}_clashes.csv"
+    # )
 
     if clashesDf is not None:
-        tannerEq = getCodeEquivalence(
-            dedup_codes or [buildBbCode(BbCodeSpec.fromDict(code)) for code in dedup_codes_dict],
-            featuresDf, clashesDf
-        )
-        # Invert to match task 1 format
-        clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
-        print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
+        if "target" not in clashesDf:
+            tannerEq = getCodeEquivalence(
+                dedup_codes or [buildBbCode(BbCodeSpec.fromDict(code)) for code in dedup_codes_dict],
+                featuresDf, clashesDf
+            )
+            # Invert to match task 1 format
+            clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
+            clashesDf.to_csv(OUTPATH / f"task{task}_clashes_roc.csv")
+            print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
 
         with open(OUTPATH / "../task1/task1_model_thresholds.json", "r") as f:
             modelThresholds = json.load(f)
             print("Loaded model thresholds", modelThresholds)
 
-        if rocClashesDf is not None:
-            vis_threshold_clashes(
-                clashesSummary, rocClashesDf, featuresDf,
-                PLOT_CLASH_FEATURE_NAMES, f"External dataset clashes",
-                OUTPATH / f"task{task}_clashes-{method}_threshold.png",
-                modelThresholds,
-            )
+        vis_threshold_clashes(
+            rocClashesSummary, clashesDf, featuresDf,
+            PLOT_CLASH_FEATURE_NAMES, f"External dataset clashes",
+            OUTPATH / f"task{task}_clashes_threshold.png",
+            modelThresholds,
+        )
 
 
     plot_group_hist(
         featuresDf, f"Task {task} LER histogram",
         filepath=OUTPATH / f"task-{task}_ler_hist.png"
     )
-    vis_clashes(
-        clashesSummary, clashesDf, featuresDf, CLASH_FEATURE_NAMES, f"Task {task} clashes",
-        filepath=OUTPATH / f"task-{task}_clashes.png",
-    )
+    # vis_clashes(
+    #     rocClashesSummary, clashesDf, featuresDf, CLASH_FEATURE_NAMES, f"External dataset clashes",
+    #     filepath=OUTPATH / f"task-{task}_clashes.png",
+    # )
 
     vis_codes(
-        dedup_codes_dict, f"Task {task} code shape distribution",
+        dedup_codes_dict, f"External dataset code shape distribution",
         savepath=OUTPATH / f"task-{task}_code-shapes.png",
     )
 

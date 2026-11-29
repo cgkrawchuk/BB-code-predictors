@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import json
 import pandas as pd
+import pickle
 import joblib
 from dataclasses import dataclass
 from tqdm import tqdm
@@ -16,10 +17,9 @@ from bbqldpc.features import featureRegistry, decompDpbrFeatures
 from bbqldpc.datasets.final import loadFinalManifest
 from bbqldpc.evaluation import bestSelectionMetrics, meanWithinGroupSpearman
 from bbqldpc import BbCodeSpec, buildBbCode, BuiltBbCode
-from bbqldpc.discrimination import individualHistogramsMatch, xzOverlap2WlSeparates, symmetricPairFeatures, ExactPairXgboostDiscriminator, embeddingDistance
+from bbqldpc.discrimination import individualHistogramsMatch, xzOverlap2WlSeparates, symmetricPairFeatures, embeddingDistance
 from matplotlib.colors import LinearSegmentedColormap
 
-from trainModel import ALL_TASK2, ALL_TASK3
 from task1_core import rooted_isomorphic, rooted_tanner_graph
 from plotFinalResults import *
 
@@ -51,43 +51,99 @@ def get_roc_clashes_df(allFeaturesDf: pd.DataFrame, featureNames: list[str], des
         print("loaded clashes", clashesDf.keys())
         missing = [f for f in featureNames if f not in clashesDf and f in allFeaturesDf]
     else:
+        path.parent.mkdir(exist_ok=True)
         clashesDf = None
         missing = [f for f in featureNames if f in allFeaturesDf]
 
     # Recompute
-    # missing += ["GraphOrbitXspectrum"]
+    # missing += ["wl2"]
     if len(missing) > 0:
         print("Computing missing clashes", missing)
 
         LER_keys = [k for k in allFeaturesDf.keys() if 'LER' in k]
-        def compare(left, right, k):
-            if k == "wl2":
-                return 1 - individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
-            if k == "wl1":
-                return 1 - (left[k] == right[k])
+        # def compare(left, right, k):
+        #     if k == "wl2":
+        #         return 1 - individualHistogramsMatch(np.asarray(left[k]), np.asarray(right[k]))
+        #     if k == "wl1":
+        #         return 1 - (left[k] == right[k])
 
-            return DIFF_METHODS[method](np.asarray(left[k]), np.asarray(right[k]))
+        #     return DIFF_METHODS[method](np.asarray(left[k]), np.asarray(right[k]))
 
-        clashes = [
-            {
-                "left": left.codeId,
-                "right": right.codeId,
-                "method": method,
-                **{ f"{k}_diff": abs(left[k] - right[k]) if k in allFeaturesDf else None  for k in LER_keys},
-                **{
-                    k: compare(left, right, k)
-                    for k in missing
-                }
-            }
-            for i, left in tqdm(allFeaturesDf.iterrows(), total=len(allFeaturesDf))
-            for j, right in allFeaturesDf.iloc[i + 1:].iterrows()
-        ]
-        clashesDf_ = pd.DataFrame(clashes)
+        n = len(allFeaturesDf)
+        ids = allFeaturesDf["codeId"].to_numpy()
+
+        numeric = {
+            k: np.stack(allFeaturesDf[k].to_numpy()).reshape(n, -1)
+            for k in [*LER_keys, *missing]
+            if k not in {"wl2"}
+        }
+        if "wl2" in missing:
+            length = int(np.max(np.array(allFeaturesDf["wl2"].tolist()).reshape(-1)) + 1)
+            print("wl2 ncols", length)
+            wl2 = np.stack([
+                np.bincount(np.asarray(row, dtype=np.intp).ravel(), minlength=length)
+                for row in allFeaturesDf["wl2"]
+            ], axis=0)
+            print(wl2)
+
+        batches = []
+        for i in tqdm(range(n-1)):
+            right = slice(i + 1, None)
+            columns = {"left": ids[i], "right": ids[right], "method": method}
+
+            for k in LER_keys:
+                columns[f"{k}_diff"] = np.abs(numeric[k][right, 0] - numeric[k][i, 0])
+
+            for k in missing:
+                # Want 0 if equivalent
+                if k == "wl1":
+                    scores = np.any(numeric[k][right] != numeric[k][i], axis=1)
+                elif k == "wl2":
+                    scores = np.any(wl2[right] != wl2[i], axis=1)
+                else:
+                    delta = numeric[k][right] - numeric[k][i]
+                    if method == "abs":
+                        scores = np.abs(delta, out=delta).max(axis=1)
+                    else:  # euclid is the existing sum of squared differences
+                        scores = np.square(delta, out=delta).sum(axis=1)
+                columns[k] = scores.astype(np.int8) if k in {"wl1", "wl2"} else scores
+
+            batches.append(pd.DataFrame(columns))
+        
+        clashesDf_ = pd.concat(batches, ignore_index=True)
+
+        # tempFp = addDetailToFp(path, "_temp")
+        # if tempFp.exists():
+        #     with open(tempFp, "rb") as f:
+        #         clashesInfo = pickle.load(f)
+        #         clashes = clashesInfo["clashes"]
+        #         resumeIdx = clashesInfo["resumeIdx"]
+        # else:
+        #     clashes = []
+        #     resumeIdx = 0
+        # for i, left in tqdm(allFeaturesDf.iloc[resumeIdx:].iterrows(), total=len(allFeaturesDf) - resumeIdx):
+        #     for j, right in allFeaturesDf.iloc[i + 1:].iterrows():
+        #         clashes.append([
+        #             {
+        #                 "left": left.codeId,
+        #                 "right": right.codeId,
+        #                 "method": method,
+        #                 **{ f"{k}_diff": abs(left[k] - right[k]) if k in allFeaturesDf else None  for k in LER_keys},
+        #                 **{
+        #                     k: compare(left, right, k)
+        #                     for k in missing
+        #                 }
+        #             }
+        #         ])
+        #     with open(tempFp, "wb") as f:
+        #         pickle.dump({"clashes": clashes, "resumeIdx": i+1}, f)
+        # clashesDf_ = pd.DataFrame(clashes)
+
         if clashesDf is not None:
             clashesDf = pd.concat([
-                clashesDf.set_index(["left", "right"]).loc[:, [col for col in clashesDf.keys() if col not in missing]], 
+                clashesDf.set_index(["left", "right"]).loc[:, [col for col in clashesDf.keys() if col not in missing + ['left', 'right']]], 
                 clashesDf_.set_index(["left", "right"]).loc[:, missing]
-            ], axis=1)
+            ], axis=1, ignore_index=False)
             clashesDf = clashesDf.reset_index()
         else:
             clashesDf = clashesDf_
@@ -190,26 +246,26 @@ def task1_roc_clashes(clashesDf: pd.DataFrame, featuresDf: pd.DataFrame, taskDf:
     task1Clashes["target"] = taskDf.target
 
     # Train some XGboost disriminator models
-    featuresDf = featuresDf.set_index("codeId")
-    for inputFeatureName in TASK1_XGBOOST_FEATURES:
-        mName = f"{inputFeatureName}Xgboost"
-        model = ExactPairXgboostDiscriminator()
-        # 2d arrays need special treatment
-        left = np.array(featuresDf.loc[task1Clashes.left, inputFeatureName].tolist())
-        print("xgboost feature", left[0])
-        right = np.array(featuresDf.loc[task1Clashes.right, inputFeatureName].tolist())
-        model.fit(
-            left, 
-            right,
-            task1Clashes.target,
-        )
-        joblib.dump(model, modelPath / "task1" / f"{mName}.joblib", compress=3)
-        print("Saved", modelPath / "task1" / f"{mName}.joblib")
+    # featuresDf = featuresDf.set_index("codeId")
+    # for inputFeatureName in TASK1_XGBOOST_FEATURES:
+    #     mName = f"{inputFeatureName}Xgboost"
+    #     model = ExactPairXgboostDiscriminator()
+    #     # 2d arrays need special treatment
+    #     left = np.array(featuresDf.loc[task1Clashes.left, inputFeatureName].tolist())
+    #     print("xgboost feature", left[0])
+    #     right = np.array(featuresDf.loc[task1Clashes.right, inputFeatureName].tolist())
+    #     model.fit(
+    #         left, 
+    #         right,
+    #         task1Clashes.target,
+    #     )
+    #     joblib.dump(model, modelPath / "task1" / f"{mName}.joblib", compress=3)
+    #     print("Saved", modelPath / "task1" / f"{mName}.joblib")
 
-        task1Clashes[mName] = model.predictProbability(
-            left, 
-            right,
-        )
+    #     task1Clashes[mName] = model.predictProbability(
+    #         left, 
+    #         right,
+    #     )
 
     modelThresholds = vis_roc_clashes_equiv(task1Clashes, featuresDf, filepath, include_restricted=True)
 
@@ -378,13 +434,12 @@ def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame 
     thresholdClashDf.loc[:, availableFeatures] = clashesDf.loc[:, availableFeatures] < np.repeat([[
         modelThresholds[m] for m in availableFeatures
     ]], len(thresholdClashDf), axis=0)
-
-    print(thresholdClashDf)
+    # print(thresholdClashDf)
 
     # Doesn't matter what the score is here, we just want the column to exist
     thresholdClashDf["combined"] = 1
 
-    vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (Best model threshold)", filepath, restrict=restrict)
+    # vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (Best model threshold)", filepath, restrict=restrict)
 
     # Again but with fixed threshold:
     thresholdClashDf = clashesDf.loc[:, ["target", "left", "right"] + LER_keys].copy()
@@ -393,8 +448,8 @@ def vis_threshold_clashes(clashesSummary: ClashSummary, clashesDf: pd.DataFrame 
 
     vis_clashes(clashesSummary, thresholdClashDf, featuresDf, featureNames, title + " (1e-10 threshold)", addDetailToFp(filepath, f"-{CLASH_THRESHOLD:.2g}"), restrict=restrict)
 
-    # Just the sorted LER clashes with gradient
-    plotSortedLerDiff(addDetailToFp(filepath, f"-raw"), clashesDf, restrict=restrict)
+    # # Just the sorted LER clashes with gradient
+    # plotSortedLerDiff(addDetailToFp(filepath, f"-raw"), clashesDf, restrict=restrict)
 
 
 def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, pd.DataFrame | list[dict] | ClashSummary]:
@@ -446,13 +501,23 @@ def extract_code_data(root: Path, task: str, method: str = "abs") -> dict[str, p
     )
 
     if clashesDf is not None and "target" not in clashesDf:
-        print("Obtaining target equivalences")
-        baseClashesDf = pd.read_csv(basePath / f"clashes.csv")
-        if "target" in baseClashesDf:
-            clashesDf["target"] = baseClashesDf.target
-            clashesDf.to_csv(basePath / f"clashes-{method}_roc.csv")
-        else:
-            print("skipping")
+        print("Computing tanner equivalence...")
+        tannerEq = getCodeEquivalence(
+            builtCodes, featuresDf, clashesDf
+        )
+        # Invert to match task 1 format
+        clashesDf["target"] = [0 if teq else 1 for teq in tannerEq]
+        print("Added tanner equivalence", len(tannerEq), sum(tannerEq))
+
+        clashesDf.to_csv(basePath / f"clashes-{method}_roc.csv", index=False)
+
+        # print("Obtaining target equivalences")
+        # baseClashesDf = pd.read_csv(basePath / f"clashes.csv")
+        # if "target" in baseClashesDf:
+        #     clashesDf["target"] = baseClashesDf.target
+        #     clashesDf.to_csv(basePath / f"clashes-{method}_roc.csv")
+        # else:
+        #     print("skipping")
 
     return {
         "task": task,
@@ -478,13 +543,14 @@ if __name__ == "__main__":
     outDir.parent.mkdir(exist_ok=True)
 
     modelThresholds = None
+    modelThresholdsFp = outDir / "task1_model_thresholds.json"
 
     # Dataset info
     # for method in DIFF_METHODS.keys():
     for method in ["abs"]:
         print(method)
-        # for task in ["adversarial", "sampled"]:
-        for task in ["adversarial"]:
+        for task in ["adversarial", "sampled"]:
+        # for task in ["sampled"]:
             print(f"\n\n-------- Task {task} --------")
             baseData = extract_code_data(root, task, method=method)
         
@@ -497,7 +563,7 @@ if __name__ == "__main__":
                     outDir / f"task1_clashes-{method}.png", modelPath,
                 )
 
-                with open(outDir / "task1_model_thresholds.json", "w") as f:
+                with open(modelThresholdsFp, "w") as f:
                     json.dump(modelThresholds, f)
 
                 vis_threshold_clashes(
@@ -508,6 +574,11 @@ if __name__ == "__main__":
                 )
 
             clashesDf = eval_task1_models(baseData["clashesDf"], baseData["featuresDf"], modelPath)
+
+            if modelThresholds is None:
+                with open(modelThresholdsFp, "r") as f:
+                    modelThresholds = json.load(f)
+                    print("Loaded model thresholds", modelThresholds)
 
             vis_threshold_clashes(
                 baseData["clashesSummary"], clashesDf, baseData["featuresDf"],
